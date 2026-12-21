@@ -1,0 +1,8 @@
+{
+  "name": "Thrust",
+  "short_name": "Thrust",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#0b0e13",
+  "theme_color": "#0b0e13"
+}
