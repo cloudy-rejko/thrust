@@ -400,13 +400,15 @@
   }
 
   window.THRUST_SOUND = {
-    unlock() { if (init() && ac.state === 'suspended' && !hushed) ac.resume(); },
+    unlock() { // any state but running: Safari also has 'interrupted', after a call or a switch to another app
+      try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {} // iPad and iPhone: play even when the device is set to silent, as games do
+      if (init() && ac.state !== 'running' && !hushed) { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); } },
     play, frame,
     engines: Object.keys(ENGINES).map(id => ({ id, name: ENGINES[id].name, text: ENGINES[id].text })), setEngine: useEngine, get engine() { return engId; },
     context() { return ac && ac.state === 'running' ? ac : null; },
     // Stops the audio clock itself while the game is paused or the page is out of sight, so nothing (effects, engine,
     // music) can keep sounding from a tab nobody is looking at. Started again when play resumes.
-    hush(on) { hushed = !!on; if (!ac) return; if (on && ac.state === 'running') ac.suspend(); else if (!on && ac.state === 'suspended') ac.resume(); }, musicDest() { return musicIn; }, // for music.js
+    hush(on) { hushed = !!on; if (!ac) return; if (on && ac.state === 'running') ac.suspend(); else if (!on && ac.state !== 'running') { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); } }, musicDest() { return musicIn; }, // for music.js
     setVolume(v) { vol = Math.max(0, Math.min(1, v)); if (ac && !muted) master.gain.setTargetAtTime(vol, ac.currentTime, 0.05); },
     setMuted(m) { muted = !!m; if (ac) master.gain.setTargetAtTime(muted ? 0 : vol, ac.currentTime, 0.03); },
     get muted() { return muted; }, get running() { return !!ac && ac.state === 'running'; }, get voices() { return voiceCount(); },

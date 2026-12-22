@@ -467,7 +467,7 @@ function newChunk() { chunk = { t0: stepCount + 1, bits: [], a: [], x: [], y: []
 const STATS = {}; // running counts of every kind of event, for the bot's batch runs and for quick checks
 // ---------- sound ----------
 const SOUND = window.THRUST_SOUND;
-addEventListener('pointerdown', () => SOUND.unlock(), true); // browsers only start audio after a touch or a key
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(ev, () => SOUND.unlock(), true); // browsers only start audio after a touch or a key, and Safari on the iPad only counts the finger lifting, not landing
 addEventListener('keydown', e => { SOUND.unlock(); if (e.code === 'KeyM' && !e.repeat) SOUND.setMuted(!SOUND.muted); }, true);
 // A sound at a place in the world: panned by where it is on screen, quieter with distance. No place given = at the ship.
 function sfx(name, x, y, o) {
