@@ -479,7 +479,7 @@ FOES.dredger = { no: 18, col: '#ff9f5a', rgb: '255,160,90', dot: 0, arrow: true,
   } };
 
 // ---------- The Outrider: a ship like yours, flown by the same rules ----------
-const RIDER = { r: 22, thrust: 1700, plates: 10, row: 6, win: 100, cost: 25, spin: 0.8, safe: 2.3, burn: 1.5, think: 0.09, late: 3, bold: 520, far: 760, gun: 400, more: 0.02 }; // row: so many plates lie on the hull, the others on top of them and go first. // gun: the laser damage that burns a plate off, at wave 35
+const RIDER = { r: 22, thrust: 1700, plates: 5, row: 6, win: 100, cost: 25, spin: 0.8, safe: 2.3, burn: 1.5, think: 0.09, late: 3, bold: 520, far: 760, gun: 400, more: 0.02 }; // row: so many plates lie on the hull, the others on top of them and go first. // gun: the laser damage that burns a plate off, at wave 35
 const plateHull = () => RIDER.gun * bossHull(35, RIDER.more);
 function spawnRider() {
   const p = spawnAway(1300), a = Math.atan2(wrapDelta(ship.y - p[1], WORLD_H), wrapDelta(ship.x - p[0], WORLD_W));

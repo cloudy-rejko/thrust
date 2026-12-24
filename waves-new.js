@@ -76,14 +76,14 @@ const NEW_WAVES = {
       }
     } },
 
-  leaders: { base: 'swarm', rocks: 0.45, hounds: true, leaders: true, swarm: 1.7, mix: { sentries: 0, burrs: 0, mags: 0 } },
-  swarmstream: { base: 'swarm', rocks: 0.5, hounds: true, stream: true, snags: true, swarm: 1.1, mix: { sentries: 0, burrs: 0, mags: 0 },
+  leaders: { base: 'swarm', rocks: 0.45, hounds: true, leaders: true, swarm: 1.15, mix: { sentries: 0, burrs: 0, mags: 0 } },
+  swarmstream: { base: 'swarm', rocks: 0.5, hounds: true, stream: true, snags: true, swarm: 0.8, mix: { sentries: 0, burrs: 0, mags: 0 },
     step(dt) { snagsStep(dt); } }, // see cues.js
   powderthicket: { base: 'thicket', rocks: 1.3, rich: 0.4, quota: 1.15, volatile: 0.33, guest: 1 },
 
   // ---------- later versions of two early waves ----------
   heist2: { base: 'heist', rocks: 1.1, rich: 0.9, quota: 0.95, mix: { mags: 6 }, magGap: 4 },
-  swarm2: { base: 'swarm', rocks: 0.45, hounds: true, leaders: true, swarm: 1.3, most: 24, mix: { sentries: 0, burrs: 0, mags: 0, packScale: 2 } },
+  swarm2: { base: 'swarm', rocks: 0.45, hounds: true, leaders: true, swarm: 1.0, most: 24, mix: { sentries: 0, burrs: 0, mags: 0, packScale: 2 } },
 
   // ---------- Burn Line: a wall of fire that sweeps round the world ----------
   burnline: { rocks: 1.15, quota: 0.9,

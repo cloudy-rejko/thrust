@@ -6,7 +6,7 @@
 
 **Play it: https://cloudy-rejko.github.io/thrust/**
 
-Forty waves, four bosses, one run of about 45 minutes or more. In English and Czech. Plain HTML, Canvas 2D, WebGL and Web Audio, no dependencies, no build step, no image or sound files: ship, rocks, machines, sounds and the original score are all made in code.
+Forty waves, four bosses, one run of about 35 minutes or more. In English and Czech. Plain HTML, Canvas 2D, WebGL and Web Audio, no dependencies, no build step, no image or sound files: ship, rocks, machines, sounds and the original score are all made in code.
 
 ## Controls
 
@@ -40,7 +40,7 @@ On the upgrade screen: Left / Right to choose, Space to take it, Down for the pa
 
 | | |
 |---|---|
-| Campaign | 40 waves in four acts of ten, about 45 minutes or more for a full run |
+| Campaign | 40 waves in four acts of ten, about 35 minutes or more for a full run |
 | Wave types | 39, only the open field comes twice |
 | Enemies | 12 kinds, plus 2 minibosses and 4 bosses |
 | Boss and miniboss waves | 7: waves 10, 15, 20, 30, 35, 37 and 40 |
@@ -92,7 +92,7 @@ Also about: the Magpie, a thief that collects your ore and jumps away with it; t
 </tr>
 <tr>
 <td width="33%" valign="top"><img src="shots/dredger.jpg" width="100%" alt="The ship inside the open hull of the Dredger, breaking a cell"><br><b>The Dredger, wave 30</b><br>Break four engines, then fly through its open hull and hit the six cells.</td>
-<td width="33%" valign="top"><img src="shots/outrider.jpg" width="100%" alt="The ship and the red Outrider flying at each other"><br><b>The Outrider, wave 35</b><br>A rival ship that flies by your rules. Where you meet, the faster one wins.</td>
+<td width="33%" valign="top"><img src="shots/outrider.jpg" width="100%" alt="The ship and the red Outrider flying at each other"><br><b>The Outrider, wave 25</b><br>A rival ship that flies by your rules. Where you meet, the faster one wins.</td>
 <td width="33%" valign="top"><img src="shots/drum-and-vault.jpg" width="100%" alt="A Drum thrown by the ship, about to hit a Vault"><br><b>Drums and Vaults, wave 12</b><br>Not a boss but a lock: only a Drum rammed into a Vault opens it.</td>
 </tr>
 </table>
@@ -127,7 +127,7 @@ The Sleeper is 3500 units of old steel, five times as long as the Dredger. It sw
 <tr>
 <td width="33%" valign="top"><img src="shots/scatter.jpg" width="100%" alt="Yellow Scatter pellets hitting rocks"><br><b>Scatter</b><br>A fan of pellets that reaches about half a screen.</td>
 <td width="33%" valign="top"><img src="shots/backdraft.jpg" width="100%" alt="A turquoise flame behind the ship destroying six Hounds"><br><b>Backdraft</b><br>Flame out of the engine: it burns what is behind you and throws you forward.</td>
-<td width="33%" valign="top"><img src="shots/sledge.jpg" width="100%" alt="The white shock front of the Sledge, with the ship charging behind it"><br><b>Sledge</b><br>A shock front that pulverises a wide cone, then the ship itself is the shot.</td>
+<td width="33%" valign="top"><img src="shots/sledge.jpg" width="100%" alt="The white shock front of the Sledge, with the ship charging behind it"><br><b>Sledge</b><br>A shock front, then the ship itself is the shot: it charges on and pulverises everything around its path.</td>
 </tr>
 </table>
 
@@ -179,8 +179,8 @@ If none of the three cards after a wave suits you, take a hull patch instead (an
 
 - **Act 1, Learning the ship:** open fields, a dense thicket, thieves, powder, a swarm, a current that carries you, and the Kiln.
 - **Act 2, New machines:** Hush, where the engine gives you away, Drums and Vaults, the Burn Line, a pull that bends your path, the Scrambler and the Cairn.
-- **Act 3, Hunters:** Pikes, the Reef, Stillers, one huge moving rock called the Mother Lode, a Threader on your tail, and the Dredger.
-- **Act 4, Remixes:** the earlier ideas crossed with each other, such as Limpets on the Reef or Pikes ahead of the fire, the Outrider, and The Old Reef.
+- **Act 3, Hunters:** Pikes, the Reef, Stillers, the Outrider, a Threader on your tail, and the Dredger.
+- **Act 4, Remixes:** the earlier ideas crossed with each other, such as Limpets on the Reef or Pikes ahead of the fire, one huge moving rock called the Mother Lode, and The Old Reef.
 
 Your rams, Blasts and pickup weapons grow stronger with every act, and so do the enemies. The laser grows only with your cards. Breaking things in quick succession builds a chain multiplier.
 

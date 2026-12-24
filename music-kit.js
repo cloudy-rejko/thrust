@@ -41,7 +41,7 @@
     function outlet(o) { const g = gain(o.v === undefined ? 1 : o.v); let n = g; if (ac.createStereoPanner && !dry) { n = ac.createStereoPanner(); n.pan.value = o.pan || 0; } else n = gain(1); const outs = [n]; n.connect(o.to || k.mix); g.connect(n); for (const [v, to] of [[o.room, k.room], [o.echo, k.echo]]) if (v) { const q = gain(v); n.connect(q); q.connect(to); outs.push(q); } k.outs.push(...outs); return g; }
     // A voice that is silent is unplugged, and a browser computes nothing for what is not plugged in. voices: every voice there is, looked through once a second
     k.voices = []; k.shots = Array.from({ length: 10 }, () => ({ g: null, end: 0 })); let shot = 0; const plug = (x, from, to) => { x.from = from; x.to = to; x.on = false; x.w = 0; k.voices.push(x); return x; }, wake = x => { if (!x.on) { x.on = true; x.from.connect(x.to); } };
-    k.rest = t => { for (let i = 0; i < k.voices.length; i++) { const x = k.voices[i]; if (x.on && t > x.end + 0.3) { x.on = false; x.from.disconnect(); } } };
+    k.dust = []; k.rest = t => { for (let i = k.dust.length; i--;) if (t > k.dust[i].end) { k.dust[i].g.disconnect(); k.dust.splice(i, 1); } /* a struck note that is over is unplugged, or it is worked out for ever, see sweep() in sound.js */ for (let i = 0; i < k.voices.length; i++) { const x = k.voices[i]; if (x.on && t > x.end + 0.3) { x.on = false; x.from.disconnect(); } } };
     k.hush = (t, tau) => { for (let i = 0; i < k.voices.length; i++) { const x = k.voices[i]; if (x.g && x.end > t + tau * 3) { x.g.cancelScheduledValues(t); x.g.setTargetAtTime(0, t, tau); x.end = t + tau * 7; } else if (x.gs && x.end > t + 0.6) { for (let j = 0; j < x.gs.length; j++) { x.gs[j].cancelScheduledValues(t); x.gs[j].setTargetAtTime(0, t, tau * 1.5); } x.end = t + tau * 9; } } for (const x of k.shots) if (x.g && x.end > t + 0.6) { x.g.setTargetAtTime(0, t, tau * 1.5); x.end = t; } }; // whatever is still held lets go
     const slow = p => { try { p.automationRate = 'k-rate'; } catch (e) {} return p; }; // a filter that is worked out anew for every single sample costs ten times as much, and nobody hears the difference
     // Every loudness is moved by setTargetAtTime: it starts from wherever the value is, so a note that cuts another short makes no click.
@@ -78,7 +78,7 @@
       return fly; };
     // Struck things: the sounds bake() has made, replayed. A note between two of them is played a little faster or slower.
     function struck(kind, o) { const key = keyOf(kind, o); let x = null; return { kind, key, o, open: 1, play(t, n, v) { const all = BAKED[key]; if (!all) return; const set = v < 0.68 && all.soft.length ? all.soft : all.hard; if (!x) { const from = k.outs.length, out = outlet(o); x = plug({ end: 0 }, gain(1), out); x.w = 2 * k.outs.splice(from).length; }
-        let b = set[0]; for (let i = 1; i < set.length; i++) if (Math.abs(set[i].n - n) < Math.abs(b.n - n)) b = set[i]; const rate = Math.pow(2, (n - b.n) / 12), s = ac.createBufferSource(), g = ac.createGain(), end = t + b.buf.duration / rate; s.buffer = b.buf; if (rate !== 1) s.playbackRate.value = rate; g.gain.value = v / b.v; s.connect(g); g.connect(x.from); s.start(t);
+        let b = set[0]; for (let i = 1; i < set.length; i++) if (Math.abs(set[i].n - n) < Math.abs(b.n - n)) b = set[i]; const rate = Math.pow(2, (n - b.n) / 12), s = ac.createBufferSource(), g = ac.createGain(), end = t + b.buf.duration / rate; s.buffer = b.buf; if (rate !== 1) s.playbackRate.value = rate; g.gain.value = v / b.v; s.connect(g); g.connect(x.from); s.start(t); if (live) k.dust.push({ g, end: end + 0.1 });
         x.end = Math.max(x.end, end); wake(x); if (end > t + 0.9) { const q = k.shots[shot = (shot + 1) % k.shots.length]; q.g = g.gain; q.end = end; } } }; }
     // What holds its tone is built when it is first needed, and can be taken down again
     function living(kind, make, o) { let real = null, mine = null; const ins = { kind, open: 1, side: k.lane, get built() { return !!real; }, rings: now => !!mine && mine.voices.some(x => x.end > now - 0.1), make() { if (!real) { mine = { srcs: [], voices: [], outs: [] }; ins.keep(() => { real = make(o, ins); return true; }); k.built = (k.built || 0) + 1; return true; } return ins.more(); }, // true: there was something to build
@@ -93,7 +93,7 @@
   // ---------- what is struck, worked out once ----------
   // Each drum, each piece of steel and each burst of noise is played once by the instruments above, into a buffer: at the notes the score asks for (no note is more than two semitones from
   // one of them), a drum also softly, since it is driven less then. One after the other, off the main thread, while the page loads. Kept for as long as the page is open, whatever becomes of the mix.
-  const BAKED = window.THRUST_STRUCK = window.THRUST_STRUCK || {}, BRATE = 48000, BASE_W = 150, SKIP = { to: 1, v: 1, room: 1, pan: 1, echo: 1 };
+  const BAKED = window.THRUST_STRUCK = window.THRUST_STRUCK || {}, BRATE = 48000, BASE_W = 260, SKIP = { to: 1, v: 1, room: 1, pan: 1, echo: 1 };
   function keyOf(kind, o) { return kind + JSON.stringify(o, (k, v) => SKIP[k] ? undefined : v); }
   async function bake() {
     const Off = window.OfflineAudioContext; if (!D || !Off) return; prepare(D); const jobs = {}, rig = D.build(toolbox(new Off(1, 128, BRATE), false, true)), note = (ins, n) => { if (ins && ins.key) (jobs[ins.key] = jobs[ins.key] || { ins, notes: new Set() }).notes.add(n); };
@@ -229,7 +229,7 @@
 
   // ---------- in front of THRUST_MUSIC ----------
   let P = null, timer = null, old = false, gate = null; const plain = /[?&]music=plain/.test(location.search), frame0 = base.frame, play0 = S.play, dest0 = S.musicDest;
-  function stop() { if (P) { P.end(P.k.ac.currentTime); P = null; } }
+  function stop() { if (P) { try { P.end(P.k.ac.currentTime); } catch (e) {} P = null; } } // the context may be closed already
   // The old player keeps its tones running for as long as the page is open. It gets a door of its own, which is only open while it has something to play.
   S.musicDest = function () { const to = dest0.call(S), ac = S.context(); if (plain || !ac) return to; gate = { g: ac.createGain(), to, open: false, at: 0 }; return gate.g; };
   // Warnings that sound softer than the music: while one is heard the middle of the music steps back. [how many dB, how many seconds, how much of it over the whole width]
@@ -246,11 +246,13 @@
 
   // ---------- the pause menu ----------
   // The game stops the clock of its sound while it is paused, and that stays so. The piece for the pause menu has a small sound engine of its own, which only runs while the menu is open.
-  let pac = null, pout = null, PP = null, ptimer = null, restOn = 0;
+  // It is closed when the menu is left, not only put to sleep: on an iPad two contexts share one way to the speaker, and in flight there should be one alone.
+  let pac = null, pout = null, PP = null, ptimer = null, restOn = 0; const box = what => { if (window.THRUST_SOUNDBOX) window.THRUST_SOUNDBOX.note('pause menu: ' + what); };
+  const shutRest = S.shutRest = () => { if (ptimer) { clearInterval(ptimer); ptimer = null; } if (!pac) return Promise.resolve(); const c = pac; clearTimeout(c.off); if (PP) try { PP.end(c.currentTime); } catch (e) {} pac = pout = PP = null; c.onstatechange = null; box('its context is closed'); try { return Promise.resolve(c.close()).catch(() => {}); } catch (e) { return Promise.resolve(); } };
   base.rest = function (loud, vol) { // loud: 0, or how loud the music is to be; vol: the volume of the whole game. Called from the menu, that is from a touch or a key, which is when a browser lets sound begin
     restOn = !plain && D && loud > 0 && !document.hidden ? loud : 0;
-    if (!restOn) { if (PP) PP.volume(0, pac.currentTime, 0.05); if (pac && pac.state === 'running') { clearTimeout(pac.off); pac.off = setTimeout(() => { if (!restOn && pac) pac.suspend(); }, 250); } if (ptimer) { clearInterval(ptimer); ptimer = null; } return; }
-    try { if (!pac) { pac = new (window.AudioContext || window.webkitAudioContext)(); pout = pac.createGain(); pout.gain.value = 0.7; pout.connect(pac.destination); } clearTimeout(pac.off); if (pac.state !== 'running') pac.resume().catch(() => {}); } catch (e) { return; }
+    if (!restOn) { if (PP) PP.volume(0, pac.currentTime, 0.05); if (pac) { clearTimeout(pac.off); pac.off = setTimeout(() => { if (!restOn) shutRest(); }, 250); } if (ptimer) { clearInterval(ptimer); ptimer = null; } return; }
+    try { if (!pac) { pac = new (window.AudioContext || window.webkitAudioContext)(); const c = pac; box('a context of its own, ' + c.state + ', ' + c.sampleRate + ' Hz'); c.onstatechange = () => box('its context is ' + c.state); pout = pac.createGain(); pout.gain.value = 0.7; pout.connect(pac.destination); } clearTimeout(pac.off); if (pac.state !== 'running') pac.resume().catch(() => {}); } catch (e) { return; }
     if (!PP) PP = player(pac, pout, true); if (!ptimer) PP.restart(); pout.gain.setTargetAtTime(vol, pac.currentTime, 0.05); Object.assign(PP.r, raw, { scene: 'pause' }); PP.volume(restOn, pac.currentTime, 0.3); PP.hear(pac.currentTime);
     if (!ptimer) ptimer = setInterval(() => { if (!PP || pac.state !== 'running') return; PP.volume(S.muted ? 0 : restOn, pac.currentTime, 0.1); PP.tick(pac.currentTime); }, 40);
   };

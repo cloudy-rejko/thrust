@@ -43,7 +43,7 @@
 
   function setup(ctx, dest) {
     if (gtr) for (const o of [...gtr.o, bass.o, bass.s, ...pad.os, pad.lfo]) try { o.stop(); } catch (e) {} // the last setup, whose mix is gone. The tune goes on where it was
-    ac = ctx; clearInterval(timer);
+    ac = ctx; dust.length = 0; clearInterval(timer);
     out = ac.createGain(); out.gain.value = 0;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
     mix = ac.createGain(); mix.gain.value = 0.8; mix.connect(comp); comp.connect(out); out.connect(dest);
@@ -71,19 +71,20 @@
   }
 
   // ---- drums ----
+  const dust = [], over = (g, end) => { dust.push({ g, end }); }; // what is over is unplugged, or it is worked out for ever, see sweep() in sound.js
   function kick(t, v) {
     const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.09);
-    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.26); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.3);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.26); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.3); over(g, t + 0.4);
     hit(t, 0.012, 3200, 'lowpass', v * 0.5); // the beater click, which is what a small speaker plays
   }
   function hit(t, dur, f, type, v, q) {
     const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = noise; fl.type = type; fl.frequency.value = f; fl.Q.value = q || 0.7;
-    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); s.connect(fl); fl.connect(g); g.connect(mix); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); s.connect(fl); fl.connect(g); g.connect(mix); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02); over(g, t + dur + 0.1);
   }
   function snare(t, v) {
     hit(t, 0.19, 1900, 'bandpass', v * 0.9, 0.6);
     const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(230, t); o.frequency.exponentialRampToValueAtTime(150, t + 0.1);
-    g.gain.setValueAtTime(v * 0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.15);
+    g.gain.setValueAtTime(v * 0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.15); over(g, t + 0.25);
   }
   // ---- pitched parts ----
   function guitar(t, n, len, open, v) {
@@ -103,6 +104,7 @@
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.06); g.gain.setValueAtTime(v, t + dur * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.3);
     o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(mix); lp.connect(delay);
     for (const q of [o, o2, vib]) { q.start(t); q.stop(t + dur + 0.35); }
+    over(lp, t + dur + 0.6);
   }
   function pulse(t, n, v) { // the calm level's heartbeat: a soft low note
     bass.o.frequency.setValueAtTime(hz(n) / 2, t); bass.s.frequency.setValueAtTime(hz(n) / 2, t);
@@ -111,10 +113,10 @@
 
   function pick(list, last) { let i; do { i = Math.floor(Math.random() * list.length); } while (list.length > 1 && i === last); return i; }
   function drum(t, v, f) { // the largest drum there is, and something the size of a gate struck with it
-    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(f * 1.9, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.07); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.45);
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(f * 1.9, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.07); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.45); over(g, t + 0.55);
     hit(t, 0.12, 420, 'lowpass', v * 1.1); hit(t, 0.02, 1500, 'bandpass', v * 0.4);
   }
-  function anvil(t, v) { for (const [f, k] of [[196, 1], [311, 0.6], [523, 0.35]]) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(v * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5 * k + 0.12); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.7); } hit(t, 0.05, 2300, 'bandpass', v * 1.2, 0.8); }
+  function anvil(t, v) { for (const [f, k] of [[196, 1], [311, 0.6], [523, 0.35]]) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(v * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5 * k + 0.12); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.7); over(g, t + 0.8); } hit(t, 0.05, 2300, 'bandpass', v * 1.2, 0.8); }
   function own(s, t) { // a score that a wave has brought
     const bb = bar % 4, hunt = mode === 'hunt', ev = (hunt ? HUNT : TURN)[bb][s]; if (s === 0) pad.g.gain.setTargetAtTime(0, t, 0.3);
     if (ev !== null && ev !== undefined) { if (Array.isArray(ev)) guitar(t, ev[0], ev[1], true, hunt ? 0.55 : 0.62); else guitar(t, ev, 1, false, 0.55); }
@@ -158,7 +160,7 @@
   }
   function tick() {
     if (!ac || ac.state !== 'running') return;
-    const now = ac.currentTime;
+    const now = ac.currentTime; for (let i = dust.length; i--;) if (now > dust[i].end) { dust[i].g.disconnect(); dust.splice(i, 1); }
     if (nextT < now - 0.25) nextT = now + 0.05; // the page was asleep: pick up from here
     if (vol <= 0.001) { nextT = Math.max(nextT, now + 0.05); return; } // switched off: schedule nothing
     while (nextT < now + 0.16) {

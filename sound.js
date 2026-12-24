@@ -13,10 +13,11 @@
 // THRUST_SOUND.frame(state)        once per drawn frame: engine and laser, which sound continuously
 //
 // Off and on: wanted() is the one place that says whether there should be sound, settle() the one place that acts on it. Whatever switches sound (a pause, a hidden page, the
-// volume at 0, the M key) only sets its own flag and calls settle(). What comes back from off is built anew, see restart(). guard() looks after it while it runs.
+// volume at 0, the M key) only sets its own flag and calls settle(). What comes back from off is built anew, see restart(). guard() looks after it while it runs, and ladder() brings back what has died.
 'use strict';
 (function () {
-  let ac = null, root = null, master, comp, bus, held, beast, musicHeld, loud, verb, verbOut, musicIn, white, brown, pink, grit, gritLoud, vol = 0.7, muted = false;
+  const BOX = window.THRUST_SOUNDBOX || { note() {}, pulse() {}, since: () => [], text: () => '', save() {} }; // the black box, sound-box.js
+  let ac = null, root = null, tail = null, master, comp, bus, held, beast, musicHeld, loud, verb, verbOut, musicIn, white, brown, pink, grit, gritLoud, vol = 0.7, muted = false;
   // How many sounds are playing: counted from when each is due to stop, not from the browser telling us it ended.
   // Safari does not always tell, and the count then only ever grew until every new sound was refused.
   const ends = []; function voiceOn(end) { ends.push(end); if (cur && end > cur.end) cur.end = end; }
@@ -26,31 +27,35 @@
   // Every one-off sound is a group: its nodes, weighed by what they cost to work out, its loudness and its end. WEIGHT is measured (tools/scenes/sound-cost.js), in hundredths of a
   // percent of the time there is, on the owner's PC: a filter or an oscillator that moves costs many times one that stands still, so those are taken to move; body() in sleeper-voice.js says that its own do not.
   const WEIGHT = { Gain: 1, BiquadFilter: 45, WaveShaper: 4, Oscillator: 25, BufferSource: 8, StereoPanner: 1, Delay: 4 };
-  const MOST = 5900, OWNMOST = 4600; // together, and what the Sleeper alone may take of it. The heaviest ordinary late waves (34 to 39) reach 4500 to 6000, and those never glitched on the owner's iPad
+  const TOP = 6500, OWNMOST = 4600; let most = TOP, peakW = 0; // all of it with the music, and what the Sleeper alone may take. The heaviest ordinary late waves reach 5000 to 7000 with the music. most: where the ceiling is now, lower on a device that could not keep up, see behind()
   let cur = null, groups = [], endless = [], strain = 0, steady = [0, 0], detail = 1; const weighs = {}; // weighs: what each sound weighed the last time
   const LOUD = new Set('blastIn blastOut boltHit lance scatter blastFire backdraft sledge ringShot forks handbrake haul shellForge gunsmith parting slowBurn thunder shieldBurst swing pinHit'.split(' ')); // what the player does and what hits the ship: always played, never taken away
   function counted(ctx) { // each node a sound makes is counted where it is made, so that no sound has to say what it costs
     if (ctx.thrustCounted) return; ctx.thrustCounted = true;
     for (const k in WEIGHT) if (ctx['create' + k]) { const f = ctx['create' + k], w = WEIGHT[k], src = k === 'Oscillator' || k === 'BufferSource';
-      ctx['create' + k] = function () { const n = f.call(ctx); if (cur) { cur.w += w; cur.n++; if (src) cur.src.push(n); } return n; }; }
+      ctx['create' + k] = function () { const n = f.call(ctx); if (cur) { cur.w += w; cur.n++; if (src) cur.src.push(n); n.connect = plugged; } return n; }; }
   }
+  // A sound that is over has to be unplugged. The browser lets go of its source, but the gains, filters and shapers behind it can stay in the mix and be worked out for ever: 600 sounds in 40 s
+  // left a silent mix that cost 19 % instead of 3, and no count of voices shows it (tools/scenes/sound-age.js). So every wire from a sound into what all sounds share is noted here, and pulled in sweep().
+  let made = 0; const plugged = function (to) { if (cur && to.shared) cur.wires.push(this); return AudioNode.prototype.connect.apply(this, arguments); }, over = [];
+  function sweep() { const now = ac.currentTime; for (let i = groups.length; i--;) if (groups[i].end <= now) { over.push(groups[i]); groups.splice(i, 1); } // half a second for what rings on in a filter
+    for (let i = over.length, n = 0; i-- && n < 8;) if (over[i].end + 0.5 < now) { n++; for (const q of over[i].wires) try { q.disconnect(); } catch (e) {} over.splice(i, 1); } }
   function loadNow() { // [all, the Sleeper's part, nodes]
-    const now = ac.currentTime; let a = steady[0], b = steady[0], n = steady[1], w = 0; for (const g of groups) if (g.end > now) { groups[w++] = g; if (!g.out) continue; a += g.w; n += g.n; if (g.own) b += g.w; } groups.length = w;
-    if (a > H.w) H.w = a; if (n > H.n) H.n = n; return [a, b, n];
+    const now = ac.currentTime; let a = steady[0], b = steady[0], n = steady[1], w = 0; for (const g of groups) { if (g.end <= now) { over.push(g); continue; } groups[w++] = g; if (!g.out) continue; a += g.w; n += g.n; if (g.own) b += g.w; } groups.length = w;
+    if (a > H.w) H.w = a; if (n > H.n) H.n = n; if (a > peakW) peakW = a; return [a, b, n];
   }
   function fade(g, now) { try { g.out.gain.setTargetAtTime(0, now, 0.003); } catch (e) {} for (const q of g.src) try { q.stop(now + 0.013); } catch (e) {} g.end = now + 0.013; g.out = null; H.cut++; } // out in 13 ms, too soft for a click, and gone before the Sleeper's next sound begins, see LEAD
   // Makes room for a sound of this weight: the one that is heard least goes first, that is the quietest and the nearest to its end. keep: 0 anything, 1 important, 2 a warning, 3 LOUD.
   function room(need, own, keep, but) { // but: not this one
-    const now = ac.currentTime, k = strain > 1 ? 0.5 : strain ? 0.7 : 1; let [all, mine] = loadNow(); if (!own && !mine) return true; // without the Sleeper nothing is different from before: there is the limit of 70 in play()
-    const fits = () => (!own || mine + need <= OWNMOST * k) && all + need <= MOST; if (fits()) return true;
+    const now = ac.currentTime, k = Math.min(strain > 1 ? 0.5 : strain ? 0.7 : 1, most / TOP); let [all, mine] = loadNow(); all += muW; // the music counts too: it reports its own weight, see music()
+    const fits = () => (!own || mine + need <= OWNMOST * k) && all + need <= most; if (fits()) return true;
     const heard = g => g.v * Math.max(0.02, 1 - (now - g.t) / Math.max(0.05, g.end - g.t)) * [1, 2, 20, 99][g.keep], list = groups.filter(g => g.out && g !== but && g.keep < 3 && g.keep <= Math.max(1, keep)).sort((a, b) => heard(a) - heard(b));
-    for (const g of list) { if (!g.own && all + need <= MOST) continue; all -= g.w; if (g.own) mine -= g.w; fade(g, now); if (fits()) return true; }
+    for (const g of list) { if (!g.own && all + need <= most) continue; all -= g.w; if (g.own) mine -= g.w; fade(g, now); if (fits()) return true; }
     return false;
   }
 
   // The music says twice a second what it weighs, in the same measure, and hears how many of its parts it may play: 2 all, 1 without the ornaments, 0 only what carries it. The sounds of the game come first.
-  // It is not in the sums above: the ceiling was found with the old track playing beside it.
-  let may = 2, mayT = 0; function music(w) { const now = ac.currentTime, all = loadNow()[0] + w, m = strain > 1 || all > MOST * 1.3 ? 0 : strain || all > MOST * 1.1 ? 1 : 2; if (w > H.mu) H.mu = w; if (m < may) { may = m; mayT = now; } else if (m > may && (now - mayT > 6 || now < mayT)) { may++; mayT = now; } if (may < 2) H.thin += 0.5; return may; }
+  let may = 2, mayT = 0, muW = 0; function music(w) { muW = w; const had = may; const now = ac.currentTime, all = loadNow()[0] + w, m = strain > 1 || all > most * 1.15 ? 0 : strain || all > most ? 1 : 2; if (w > H.mu) H.mu = w; if (m < may) { may = m; mayT = now; } else if (m > may && (now - mayT > 6 || now < mayT)) { may++; mayT = now; } if (may < 2) H.thin += 0.5; if (may !== had) diary('the music plays ' + ['only what carries it', 'without its ornaments', 'all its parts'][may]); return may; }
 
   // An order to a parameter, from whatever is asked again and again. An order that says nothing new is not given, but once a second it is, so that nothing can stay wrong.
   function to(p, v, t, k) {
@@ -59,19 +64,20 @@
   }
 
   // ---- how it is doing, for the recording: see report() ----
-  const blank = () => ({ v: 0, n: 0, w: 0, drop: 0, cut: 0, bad: 0, orders: 0, starts: 0, late: 0, gap: 0, mu: 0, thin: 0, log: [] });
-  let H = blank(), T = blank(); // since the last report, and before it. v: voices, n: nodes, w: their weight, all at the peak; drop: sounds left out, cut: faded early; late, gap: seconds the sound clock fell behind, in all and at once; mu: what the music weighs, thin: seconds it played with fewer parts
-  function diary(what) { if (H.log.length < 24) H.log.push([+((Date.now() - t00) / 1000).toFixed(1), what]); } const t00 = Date.now();
+  const blank = () => ({ v: 0, n: 0, w: 0, drop: 0, cut: 0, bad: 0, orders: 0, starts: 0, late: 0, gap: 0, mu: 0, thin: 0, slow: 0, frame: 0 });
+  let H = blank(), T = blank(); // since the last report, and before it. v: voices, n: nodes, w: their weight, all at the peak; drop: sounds left out, cut: faded early; late, gap: seconds the sound clock fell behind, in all and at once; mu: what the music weighs, thin: seconds it played with fewer parts; slow: ms the longest sound took to put together; frame: ms, the longest time between two drawings
+  const diary = (what, trouble) => BOX.note(what, trouble), ms = since => Math.round(performance.now() - since) + ' ms';
   let hushed = false, eng = null, ear = null, wind = null, wasThrust = 0, engId = 'quiet', las = null, lastError = '', meter = null, wasFiring = false;
   const lastAt = {}, built = {};
   try { engId = localStorage.getItem('thrust.sound.engine') || engId; } catch (e) {}
 
-  function init() { return ac ? true : open() && (build(), true); }
+  function init() { if (ac) return true; if (!open()) return false; build(); if (real()) setInterval(() => { try { guard(); } catch (e) { lastError = 'guard: ' + e.message; } }, 250); return true; } // guard() has a clock of its own, for when nothing is drawn
   function open() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
-    try { ac = new AC(); } catch (e) { ac = null; return false; }
-    counted(ac); const own = ac; try { ac.onstatechange = () => { if (own !== ac) return; diary('is ' + ac.state); if (live && ac.state !== 'running' && performance.now() - waked > 200) resume(); }; } catch (e) {} // stopped by something else than the game: a call, another app
+    try { ac = new AC(); } catch (e) { ac = null; diary('no new context: ' + e.name + ' ' + e.message, true); return false; }
+    openT = performance.now(); stale = ''; stumbles.length = 0; const nr = ++opened; diary('context ' + nr + ' opened' + (touching() ? ' in a touch' : ', no touch') + ': ' + ac.state + ', ' + ac.sampleRate + ' Hz' + delays() + (nr - shut > 1 ? '; ' + (nr - shut - 1) + ' older not yet closed' : ''));
+    counted(ac); const own = ac; try { ac.onstatechange = () => { if (own.gone) return; diary('context ' + nr + ' is ' + own.state, own === ac && live && own.state !== 'running'); if (own !== ac) return; if (live && !renewing && own.state === 'suspended' && performance.now() - waked > 200) resume('it was stopped from outside'); }; } catch (e) {} // by a call, another app, headphones pulled out
     ends.length = 0; groups = []; for (const k in lastAt) delete lastAt[k]; frameT = -9; clock = null; verb = null; steady = [0, 0]; // a new clock begins at 0
     return true;
   }
@@ -93,10 +99,10 @@
     return raw;
   }
   function build() { // the whole mix from nothing, in the context there is
-    gen++; ({ white, brown, pink } = samples()); endless = []; for (const k in built) delete built[k]; eng = null; wasThrust = 0; wasFiring = false; steady = [0, 0]; used = false;
+    gen++; ({ white, brown, pink } = samples()); endless = []; for (const k in built) delete built[k]; eng = null; wasThrust = 0; wasFiring = false; steady = [0, 0]; used = false; made = 0;
     master = ac.createGain(); master.gain.value = vol;
     { const a = ac.createGain(), sh = ac.createWaveShaper(), b = ac.createGain(), c = new Float32Array(4097); a.gain.value = 0.5; b.gain.value = 2; // the ceiling: up to 0.9 it changes nothing at all, above that it bends instead of clipping
-      for (let i = 0; i < 4097; i++) { const x = (i / 2048 - 1) * 2, m = Math.abs(x); c[i] = (m <= 0.9 ? x : Math.sign(x) * (0.9 + 0.09 * Math.tanh((m - 0.9) / 0.09))) / 2; } sh.curve = c; master.connect(a); a.connect(sh); sh.connect(b); b.connect(ac.destination); root = b; }
+      for (let i = 0; i < 4097; i++) { const x = (i / 2048 - 1) * 2, m = Math.abs(x); c[i] = (m <= 0.9 ? x : Math.sign(x) * (0.9 + 0.09 * Math.tanh((m - 0.9) / 0.09))) / 2; } sh.curve = c; master.connect(a); a.connect(sh); sh.connect(b); b.connect(ac.destination); root = b; tail = ac.createAnalyser(); tail.fftSize = 2048; b.connect(tail); } // tail: listens to what leaves for the speaker, see guard()
     meter = ac.createAnalyser(); meter.fftSize = 2048; meter.smoothingTimeConstant = 0; master.connect(meter); // for tests: is anything coming out?
     comp = ac.createDynamicsCompressor();
     comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 3; comp.attack.value = 0.025; comp.release.value = 0.12; // slow enough to let a transient through
@@ -133,42 +139,125 @@
       const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2500; lp.Q.value = 0.5;
       const og = ac.createGain(); og.gain.value = 0.5;
       gritLoud.connect(sh); sh.connect(hp); hp.connect(lp); lp.connect(og); og.connect(loud); }
+    for (const n of [bus, beast, loud, verb, grit, gritLoud]) n.shared = true;
     startLoops();
   }
 
   // ---- off and on ----
-  const wanted = () => !hushed && !muted && vol > 0, real = () => !ac.startRendering; // real: not an offline rendering, whose clock has nothing to do with the time of day
-  let live = false, used = false, silent = false, offT = 0, waked = 0, tries = 0, checked = 0, clock = null, moved = 0, dead = 0, deadAt = -1e9, badAt = -1e9, calm = 0; // silent: the player switched sound off, so nothing can be lost and it comes back in a new context
-  const touching = () => { try { return navigator.userActivation.isActive; } catch (e) { return false; } }; // Safari lets a NEW context sound only from a touch; one that has sounded before may go on without
+  const wanted = () => (!hushed || tryT > performance.now()) && !muted && vol > 0, real = () => !ac.startRendering; // real: not an offline rendering, whose clock has nothing to do with the time of day
+  let live = false, used = false, offT = 0, waked = 0, checked = 0, clock = null, moved = 0, badAt = -1e9, calm = 0, tapT = -1e9;
+  // Is a finger or a key active just now, so that Safari lets a NEW context sound? It counts the finger that lifts, a click and a key, not the finger that lands, and for five seconds after. One that has sounded before may go on without.
+  // The other browsers are content with any touch since the page was opened.
+  const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent);
+  const touching = () => { const a = navigator.userActivation; return a ? a.isActive || !SAFARI && !!a.hasBeenActive : performance.now() - tapT < 1000; };
   const quietly = p => { if (p && p.catch) p.catch(() => {}); };
-  // Everything from nothing. fresh: in a new context too, for when the old one cannot be trusted; otherwise a new mix in the old one.
+  // Everything from nothing. fresh: in a new context too; otherwise a new mix in the old one.
   function restart(why, fresh) {
-    H.starts++; const ctx = ac, began = performance.now(), src = endless.concat(...groups.map(g => g.src)); if (fresh || H.bad) verb = null;
-    for (const q of src) try { q.stop(); } catch (e) {} try { root.disconnect(); } catch (e) {} groups = []; ends.length = 0;
-    if (fresh) { if (!open()) ac = ctx; else if (ac !== ctx) { ctx.onstatechange = null; try { quietly(ctx.close()); } catch (e) {} } }
-    build(); diary('restart: ' + why + (fresh ? ', new context, ' : ', ') + Math.round(performance.now() - began) + ' ms');
+    H.starts++; const ctx = ac, nr = opened, began = performance.now(), src = endless.concat(...groups.map(g => g.src)); verb = null;
+    for (const q of src) try { q.stop(); } catch (e) {} try { root.disconnect(); } catch (e) {} groups = []; over.length = ends.length = 0;
+    if (fresh) { shutdown(ctx, nr); if (!open()) { ac = ctx; return false; } } // closing lets go of the device at once, only the word that it is done comes later. So the new one can be opened inside the same touch
+    build(); diary('new mix ' + gen + (fresh ? ' in context ' + opened : ' in the same context') + ' (' + why + '), ' + ms(began), !/back from off/.test(why)); return true;
   }
-  function resume() { waked = performance.now(); clock = null; moved = 0; tries++; used = true; try { quietly(ac.resume()); } catch (e) {} }
+  let opened = 0, shut = 0, openT = 0; const delays = () => { const f = (n, v) => v === undefined ? '' : ', ' + n + ' ' + Math.round(v * 1000) + ' ms'; return f('base latency', ac.baseLatency) + f('output latency', ac.outputLatency); };
+  function shutdown(c, nr) { // closes a context, and says when that is done
+    const a = performance.now(); c.gone = true; if (c.state === 'closed') { shut++; return Promise.resolve(); }
+    try { return Promise.resolve(c.close()).then(() => { shut++; diary('context ' + nr + ' closed after ' + ms(a)); }, e => { shut++; diary('context ' + nr + ' would not close: ' + e.name, true); }); } catch (e) { shut++; diary('context ' + nr + ' would not close: ' + e.name, true); return Promise.resolve(); } }
+  let wakedTouch = false; function resume(why) { waked = performance.now(); clock = null; moved = out = 0; used = true; wakedTouch = touching();
+    const c = ac, a = waked, was = c.state; let done = false; const said = 'resume of context ' + opened + ' (' + (why || 'settle') + ', was ' + was + (wakedTouch ? ', in a touch)' : ', no touch)'); // how the promise ends, and when
+    try { const p = c.resume(); if (p && p.then) p.then(() => { done = true; diary(said + ' kept after ' + ms(a) + ', is ' + c.state); }, e => { done = true; if (c.gone) return; diary(said + ' refused after ' + ms(a) + ': ' + e.name, true); if (c === ac && live && ill && touching() && rung < 3) { rung = 2; climb(performance.now()); } }); /* refused in a touch: no use waiting, the touch may be over */ setTimeout(() => { if (!done && c === ac && live) diary(said + ' still open after 1 s, is ' + c.state, true); }, 1000); } catch (e) { diary(said + ' failed: ' + e.name, true); } }
+  // The one place that switches. What comes back gets a new context whenever a touch allows it, not a new mix in the old one: on the owner's iPad the old context stayed silent twice, and Safari may call one
+  // "running", with a clock that moves, whose way to the speaker is gone. From inside the page that cannot be seen. Without a touch the old one goes on, and the ladder below looks after it.
   function settle(why) {
-    if (!ac) return; const w = wanted();
-    if (w === live) { if (w && ac.state !== 'running') { if (tries > 2 && performance.now() - waked > 1000 && touching()) restart('it would not wake', true); resume(); } return; }
-    live = w; diary((w ? 'on: ' : 'off: ') + why); clearTimeout(offT);
-    if (w) { if (used) try { restart('back from off', silent && touching()); } catch (e) { lastError = 'restart: ' + e.message; } silent = false; tries = 0; if (ac.state !== 'running' || real()) resume(); return; } // resume() even if it says that it runs: it may still be on its way to sleep
-    const sleep = () => { if (!live && ac.state === 'running') try { quietly(ac.suspend()); } catch (e) {} };
+    if (!ac) return; const w = wanted(); if (w === live) return;
+    live = w; diary((w ? 'on: ' : 'off: ') + why); if (!w) { BOX.save(); show(false);  } clearTimeout(offT); if (renewing) return;
+    if (w) { well(); flat = 0; stood = flatLong = false; if (used) try { restart('back from off', touching()); } catch (e) { lastError = 'restart: ' + e.message; diary(lastError, true); } resume(why); return; } // resume() even if it says that it runs: it may still be on its way to sleep
+    const c = ac, sleep = () => { if (!live && c === ac && c.state === 'running') { diary('suspend of context ' + opened); try { quietly(c.suspend()); } catch (e) {} } };
     if (hushed) sleep(); else { if (ac.state === 'running') to(master.gain, 0, ac.currentTime, 0.03); offT = setTimeout(sleep, 250); } // a pause stops the clock at once, the volume at 0 after a short fade
   }
-  // Four times a second while the game draws: does the clock run, is every number still a number? One bad value in a filter stays in it for good and silences all that comes through it.
-  const scope = new Float32Array(2048);
+
+  // ---- the ladder: whatever went wrong, it ends in sound or says so on the screen ----
+  // 1 wake the context.  2 the clock does not move half a second later, or the output is flat, or a value is bad: put it to sleep and wake it, with a new mix.  3 a new context, inside a touch.
+  // 4 "Sound lost. Tap to bring it back": the next touch closes everything, waits until it is closed, and starts from nothing. Every step is in the black box.
+  let ill = '', illT = 0, rung = 0, stepT = 0, wait = 0, needTap = 0, lost = false, renewing = 0, tryT = 0, onLost = null;
+  // stale: why the context should be replaced at the next touch though it seems to run. In Safari the way to the speaker can fall behind for good, or be lost in the background, and the page sees nothing of it.
+  let stale = '', ever = false, staleT = -1e9; const stumbles = [];
+  const show = on => { if (on === lost || on && !ever) return; // before the first sound of all there is nothing to lose
+    lost = on; if (on) diary('on the screen: sound lost, tap to bring it back', true); if (onLost) try { onLost(on); } catch (e) {} };
+  function well() { ill = ''; rung = wait = needTap = 0; show(false); }
+  const breaks = now => { // what is wrong, if anything. A device may take its time to open, wireless headphones above all, so a new context is given longer
+    const slow = now - openT < 4000 && !ac.ran; if (ac.state !== 'running') return now - waked > (slow ? 1500 : 500) ? ac.state === 'interrupted' ? 'interrupted' : 'asleep' : '';
+    if (stood) return 'still'; if (real() && clock && !moved && now - waked > (slow ? 2000 : 600)) return 'still'; return flatLong && flat ? 'flat' : ''; };
+  function ladder(now) {
+    const b = breaks(now);
+    if (!b) { if (ill && ac.state === 'running' && (moved > stepT || !real()) && (out > 1e-6 || ill !== 'flat' && ill !== 'renewed' && !expected())) { diary('the sound is back after ' + ((now - illT) / 1000).toFixed(1) + ' s, on step ' + rung + ' of the ladder', true); well(); } return; }
+    if (!ill) { ill = b; illT = now; rung = 0; stepT = now; wait = b === 'asleep' || b === 'interrupted' ? 0 : 200; diary('trouble: ' + { asleep: 'the context does not run', interrupted: 'something else has taken the sound', still: 'the clock stands still', flat: 'the output is flat' }[b], true); if (b === 'flat') rung = 1; if (wait) return; }
+    if (now - illT > 3000 && (needTap || lost) && b !== 'interrupted') show(true); if (now - stepT < wait) return; ill = b;
+    if (b === 'interrupted' && !(rung > 1 && touching())) { if (rung < 1) rung = 1; stepT = now; wait = Math.min(4000, wait * 2 || 1500); resume('step 1'); return; } // a call, Siri: it ends when it ends, and only then a new context would sound
+    if (b === 'asleep' && rung >= 1 && !touching()) { // a new mix is no help to a context that does not run
+      if (!needTap) { needTap = now; diary('waits for a touch'); } stepT = now; wait = Math.min(10000, wait * 2 || 1500); if (ac.state !== 'closed') resume('step 1 again'); return; } // Safari: nothing but a touch helps
+    if (b === 'asleep' && rung >= 1) rung = Math.max(rung, 2); climb(now);
+  }
+  function climb(now) {
+    if (rung >= 2 && !touching()) { if (!needTap) { needTap = now; diary('step 3 waits for a touch'); } stepT = now; wait = 1500; return; }
+    rung = Math.min(4, rung + 1); stepT = now; needTap = 0; wait = [0, 500, 700, 2200, 0][rung]; if (rung < 4) diary('step ' + rung + ' of the ladder' + (rung === 3 ? ', in a touch' : ''), true);
+    try { if (rung === 1) { if (ac.state !== 'closed') resume('step 1'); } else if (rung === 2) { stood = flatLong = false; flat = 0; try { quietly(ac.suspend()); } catch (e) {} restart('step 2', false); resume('step 2'); } else if (rung === 3) { stood = flatLong = false; flat = 0; restart('step 3', true); resume('step 3'); } else { wait = 1e9; show(true); } } catch (e) { lastError = 'ladder: ' + e.message; diary(lastError, true); }
+  }
+  function touched(why) { // a finger has lifted, a click or a key: the moment in which Safari allows everything
+    if (!live || renewing) return; const now = performance.now(); if (lost) { if (now - illT > 1000) renew('a touch while the sound was lost'); return; }
+    if (ac.state !== 'running') { if (ac.state !== 'closed' && !(ac.woken > 0 && now - ac.woken > 400)) { if (!ac.woken) { ac.woken = now; if (ill) { needTap = 0; rung = 1; stepT = now; wait = 500; } resume(why); } } else if (ill) { rung = Math.max(2, Math.min(3, rung)); climb(now); } return; } // one try in a touch for the old context, then a new one
+    if (needTap) climb(now); else if (stale && !ill) { const q = stale; stale = ''; restart(q, true); resume(q); } } // the first sound of all, and whatever has fallen asleep
+  // The last step: everything goes, the context of the pause menu too, and only when that is done a new one is opened. Resolves when there is a mix again.
+  async function renew(why) {
+    if (renewing || !ac) return; renewing = performance.now(); diary('from nothing: ' + why, true); show(false); const old = ac, nr = opened, src = endless.concat(...groups.map(g => g.src)), rest = window.THRUST_SOUND.shutRest;
+    try { for (const q of src) try { q.stop(); } catch (e) {} try { root.disconnect(); } catch (e) {} groups = []; over.length = ends.length = 0; verb = null;
+      await Promise.race([Promise.all([shutdown(old, nr), rest ? rest() : 0]), new Promise(r => setTimeout(r, 400))]); if (open()) { H.starts++; build(); diary('new mix ' + gen + ' in context ' + opened + ', everything else is ' + (shut >= opened - 1 ? 'closed' : 'NOT yet closed')); } else ac = old; }
+    catch (e) { lastError = 'renew: ' + e.message; diary(lastError, true); if (!ac) ac = old; } finally { renewing = 0; }
+    const now = performance.now(); live = wanted(); flat = strain = 0; stood = flatLong = false; strainT = -1e9; ill = live ? 'renewed' : ''; illT = stepT = now; rung = 3; wait = 2500; needTap = 0; if (live) resume('from nothing');
+  }
+
+  // Four times a second: does the clock run, is every number still a number, does anything come out? One bad value in a filter stays in it for good and silences all that comes through it.
+  const scope = new Float32Array(2048); let flatLong = false;
   function guard() {
-    if (!live) { clock = null; return; } const now = performance.now(); if (now - checked < 250) return; checked = now;
-    if (ac.state !== 'running') { clock = null; if (now - waked > 700) resume(); return; } tries = 0; // refused outside a touch: the next touch tries again too, see unlock
+    const now = performance.now(); if (now - checked < 240 || !ac) return; checked = now; world(); if (renewing) return; if (!live) { clock = null; return; }
+    look(now); if (real()) { pulse(now); ladder(now); } peakW = 0;
+  }
+  function look(now) {
+    if (ac.state !== 'running') { clock = null; return; }
     if (real()) { const t = ac.currentTime, off = now / 1000 - t; if (!clock || now - clock.at > 1500) clock = { off, t, at: now };
-      const late = off - clock.off, still = t <= clock.t && now > clock.at, ran = moved; if (!still && now > clock.at) moved = now; if (ran && late > 0.03) { H.late += late; H.gap = Math.max(H.gap, late); if (late > 0.06) { strain = Math.min(2, strain + 1); calm = now; } } // the sound fell behind the time of day: the device could not keep up, and that is heard as a gap
+      const late = off - clock.off, first = now <= clock.at, still = !first && t <= clock.t, ran = moved; if (!still && !first) { moved = now; ac.ran = ever = true; ac.woken = 0; }
+      if (ran && late > 0.03) { H.late += late; H.gap = Math.max(H.gap, late); if (late > 0.06 && !still) behind(late, now); } // the sound fell behind the time of day: the device could not keep up, and that is heard as a gap
       clock = { off: late > 0.03 ? off : Math.min(off, clock.off), t, at: now };
-      if (moved && now - deadAt > 60000) dead = 0; // a device may take its time to open, wireless headphones above all, so it waits longer when nothing has moved yet, and twice as long after each attempt
-      if (still && now - (moved || waked) > (moved ? 700 : 2500) && now - deadAt > 3000 * 2 ** dead) { dead++; deadAt = now; restart('the clock stood still', true); resume(); return; } }
-    if (strain && now - calm > 15000) { strain--; calm = now; }
-    meter.getFloatTimeDomainData(scope); let s = 0; for (let i = 0; i < 2048; i += 3) s += scope[i]; if (!isFinite(s)) { H.bad++; restart('a bad value', now - badAt < 5000); badAt = now; resume(); }
+      if (still && moved && now - moved > 450 && !stood) { stood = true; diary('the clock stands still at ' + t.toFixed(2) + ' s though the context is ' + ac.state, true); snapshot(); if (now - calm < 1500 && mostWas) { most = mostWas; strain = 0; strainT = -1e9; } } else if (!still && !first && stood) { stood = false; diary('the clock runs again'); } if (still) return; }
+    if (now - calm > 1000) best = Math.max(best, peakW + muW); if (now - calm > 15000) { calm = now; if (strain) strain--; if (most < TOP) most = Math.min(TOP, most * 1.1); }
+    meter.getFloatTimeDomainData(scope); let s = 0; for (let i = 0; i < 2048; i += 3) s += scope[i]; if (!isFinite(s)) { H.bad++; diary('trouble: a bad value in the mix', true); snapshot(); const again = now - badAt < 5000 && touching(); badAt = now; restart('a bad value', again); resume('a bad value'); return; }
+    // Flat: exactly nothing leaves for the speaker, though something is playing that must be heard. Only the sum inside the page can be seen: what the device makes of it cannot.
+    if (!real() || !moved) return; tail.getFloatTimeDomainData(scope); let top = 0; for (let i = 0; i < 2048; i++) { const v = Math.abs(scope[i]); if (v > top) top = v; } out = top; const e = expected(); if (top > 1e-6) { flat = 0; flatLong = false; } if (top > 1e-6 || !e) return; // a moment in which silence is right proves nothing
+    flat++; if (!flatLong && flat >= (e > 1 ? 5 : 12)) { flatLong = true; diary('SILENT though it should sound (' + (e > 1 ? 'voices are playing' : 'the music is playing') + ')', true); snapshot(); }
+  }
+  // The device could not keep up. How much is too much differs from one to the next, so the ceiling learns it: a fifth below what was playing just now, and up again a tenth for every 15 quiet seconds.
+  // A stumble at a weight it has carried well before is not the fault of the sounds, so the ceiling never goes far below that.
+  let best = 0, mostWas = 0; function behind(late, now) { if (now - strainT > 1500) mostWas = most; strain = Math.min(2, strain + 1); calm = strainT = now; const w = Math.max(peakW, loadNow()[0]) + muW; most = Math.max(2200, Math.min(most, Math.max(w, best) * 0.8));
+    diary('the sound clock fell ' + Math.round(late * 1000) + ' ms behind, with ' + voiceCount() + ' voices, weight ' + Math.round(w) + ' with the music: strain ' + strain + ', the ceiling goes to ' + Math.round(most), true);
+    stumbles.push(now); while (now - stumbles[0] > 10000) stumbles.shift(); if (stumbles.length > 2 && now - staleT > 60000) { stale = 'it keeps falling behind'; staleT = now; } }
+  let flat = 0, out = 1, stood = false, strainT = -1e9, pulseT = 0, pulseAt = null, waveWas = '', musicWas = '', latWas = '', lastFrame = 0;
+  const said = g => g.gain.said === undefined ? 1 : g.gain.said, player = () => { const m = window.THRUST_MUSIC; return m && m.player && m.player.sec && m.player.vol > 0.0005 ? m.player : null; };
+  function expected() { // 2: a sound of the game is in its first part and loud enough, 1: only the music, 0: silence would be right
+    const now = ac.currentTime; if (said(held) > 0.05) for (const g of groups) if (g.out && g.v > 0.1 && now > g.t + 0.1 && now < g.t + (g.end - g.t) * 0.6) return 2;
+    return player() && said(musicHeld) > 0.05 && musicIn.gain.value > 0.05 ? 1 : 0; }
+  function world() { try { if (typeof game === 'undefined') return; const w = game.title ? 'title' : game.wave + ' (' + game.wtype + ')'; if (w !== waveWas) { waveWas = w; diary(w === 'title' ? 'the title' : 'wave ' + w); } } catch (e) {} }
+  const musicNow = () => { const p = player(); return p ? p.sec.id + ', side ' + p.sec.side + ', ' + p.k.living.filter(q => q.built).length + ' parts built' : 'none'; };
+  function pulse(now) { // every five seconds: how it stands. That is what a fault can be compared with afterwards
+    const p = window.THRUST_MUSIC && window.THRUST_MUSIC.player, m = p && p.sec ? p.sec.side + ' for mix ' + gen : ''; if (m && m !== musicWas) { diary('music: ' + (musicWas.split(' for ')[1] === m.split(' for ')[1] ? 'now side ' + p.sec.side : 'plays in mix ' + gen + ', side ' + p.sec.side)); musicWas = m; }
+    if (pulseAt && now - pulseT < 5000) return; if (ac.state !== 'running') { pulseAt = null; return; } const t = ac.currentTime; let lag = ''; try { const s = ac.getOutputTimestamp(); lag = ', the speaker is ' + Math.round((t - s.contextTime - (performance.now() - s.performanceTime) / 1000) * 1000) + ' ms behind it'; } catch (e) {}
+    const lat = ac.sampleRate + ' Hz' + delays(); if (lat !== latWas) { latWas = lat; diary('the device: ' + lat); }
+    if (pulseAt && pulseAt.c === ac) BOX.pulse('clock +' + (t - pulseAt.t).toFixed(2) + ' s in ' + ((now - pulseT) / 1000).toFixed(2) + lag + '; ' + voiceCount() + ' voices, weight ' + Math.round(loadNow()[0]) + ' + music ' + Math.round(muW) + '; output ' + out.toFixed(3) + '; music ' + musicNow() + (strain ? '; strain ' + strain : '') + (most < TOP ? '; ceiling ' + Math.round(most) : '') + '; ' + made + ' sounds in this mix, ' + over.length + ' to unplug' + '; left out so far ' + (T.drop + H.drop) + ', cut ' + (T.cut + H.cut) + '; longest build ' + pulseAt.slow.toFixed(1) + ' ms, longest gap between drawings ' + Math.round(pulseAt.frame) + ' ms');
+    pulseT = now; pulseAt = { c: ac, t, slow: 0, frame: 0 }; }
+  // Where does the signal die? What every stage is set to, and a moment later what comes through it.
+  function snapshot() {
+    try { const S = { voices: bus, 'the hold': held, Sleeper: beast, Blast: loud, limiter: comp, 'music gate': musicIn, 'music hold': musicHeld, master, end: root }, c = ac, g = (n, p) => n + ' ' + p.value.toFixed(3);
+      diary('snapshot: context ' + opened + ' ' + ac.state + ', clock ' + ac.currentTime.toFixed(2) + delays() + '; set to: ' + [['voices', bus], ['hold', held], ['Sleeper', beast], ['music gate', musicIn], ['music hold', musicHeld], ['master', master]].map(q => g(q[0], q[1].gain)).join(', ') + '; limiter ' + comp.reduction.toFixed(1) + ' dB; ' + voiceCount() + ' voices, wanted volume ' + vol + '; music ' + musicNow() + (lastError ? '; last error ' + lastError : ''), true);
+      if (ac.state !== 'running') return; const taps = Object.keys(S).map(k => { const a = c.createAnalyser(); a.fftSize = 4096; S[k].connect(a); return [k, S[k], a]; });
+      setTimeout(() => { try { const b = new Float32Array(4096); diary('levels: ' + taps.map(([k, n, a]) => { a.getFloatTimeDomainData(b); let m = 0, bad = false; for (const v of b) { if (!isFinite(v)) bad = true; else if (Math.abs(v) > m) m = Math.abs(v); } try { n.disconnect(a); } catch (e) {} return k + ' ' + (bad ? 'BAD' : m < 1e-6 ? 'nothing' : m.toFixed(4)); }).join(' > '), true); } catch (e) {} }, 180); } catch (e) { diary('snapshot failed: ' + e.message, true); }
   }
 
   function outlet(o) { // where a one-off sound goes: panned, into its bus, with some of it sent to the room
@@ -480,7 +569,7 @@
     ingot(d, t) { metal(d, t, 132, 0.6, 0.34); metal(d, t + 0.004, 199, 0.45, 0.18); boom(d, t, { f0: 150, f1: 58, dur: 0.35, gain: 0.95 }); crunch(d, t, 0.06, 0.4, 2400); }, // an anvil
     hinge(d, t) { rumble(d, t, { type: 'bandpass', q: 7, lp0: 210, lp1: 340, dur: 0.28, gain: 1.5, attack: 0.03, roll: 0.8 }); metal(d, t, 64, 0.32, 0.14); },
     backdraft(d, t) { slam(d, t, 0.8); boom(d, t, { f0: 128, f1: 30, dur: 0.55, gain: 1.3, big: true }); rumble(d, t + 0.02, { pink: true, lp0: 1900, lp1: 220, dur: 0.6, gain: 1.7, roll: 0.45, attack: 0.02, shape: 1.5 }); buzz(d, t + 0.02, { f0: 300, f1: 130, rate0: 62, rate1: 34, dur: 0.5, gain: 0.6, q: 0.9 }); }, // an afterburner lighting
-    sledge(d, t) { slam(d, t, 0.8); boom(d, t, { f0: 96, f1: 24, dur: 1.0, gain: 1.0, big: true }); rumble(d, t + 0.03, { pink: true, type: 'bandpass', q: 0.6, lp0: 2100, lp1: 240, dur: 0.85, gain: 1.6, attack: 0.03, roll: 0.3, shape: 1.3 }); // a slam, then a falling roar
+    sledge(d, t, o) { const T = o.t || 0.9; slam(d, t, 0.8); boom(d, t, { f0: 96, f1: 24, dur: 1.0, gain: 1.0, big: true }); rumble(d, t + 0.03, { pink: true, type: 'bandpass', q: 0.6, lp0: 2100, lp1: 240, dur: 0.85, gain: 1.6, attack: 0.03, roll: 0.3, shape: 1.3 }); rumble(d, t + 0.06, { pink: true, type: 'bandpass', q: 0.9, lp0: 520, lp1: 380, dur: 0.3, gain: 1.5, attack: T - 0.14, roll: 0.5, shape: 1.2 }); // a slam, a falling roar, and under it one grinding push that lasts as long as the charge
       slam(d, t + 0.03, 0.8); boom(d, t + 0.012, { f0: 330, f1: 74, dur: 0.42, gain: 1.0, sweep: 0.45, big: true }); boom(d, t + 0.05, { f0: 185, f1: 58, dur: 0.7, gain: 0.9, big: true }); // the shock front: a second, harder blow whose weight lies where a tablet can play it
       crunch(d, t + 0.03, 0.5, 1.2, 1700); rumble(d, t + 0.02, { pink: true, type: 'bandpass', q: 0.9, lp0: 720, lp1: 190, dur: 0.6, gain: 1.9, attack: 0.008, roll: 0.35 }); debris(d, t + 0.14, 26, 1.1, 0.7, 1100); },
     ringShot(d, t) { slam(d, t + 0.045, 0.55); boom(d, t + 0.045, { f0: 176, f1: 58, dur: 0.3, gain: 0.9 }); crunch(d, t + 0.045, 0.3, 0.75, 1900); metal(d, t + 0.05, 124, 0.24, 0.24); debris(d, t + 0.1, 18, 0.55, 0.5, 1300); }, // right behind the Scatter's own bang: a second, wider one, and the casings ring on all round
@@ -564,14 +653,15 @@
     const now = ac.currentTime, own = OWN[name], t = own ? now + LEAD : now, key = name + (o.size || ''); // the Sleeper's are ten times the size of the others, and Safari lets the clock run on while one is put together: without a little time ahead its first blow would begin in the middle, with a click
     if (GAP[name] && t - (lastAt[key] === undefined ? -9 : lastAt[key]) < GAP[name]) return;
     if (voiceCount() > 70 && !(own && own.must) && !LOUD.has(name)) { H.drop++; return; } // never bury the important ones
-    const keep = own ? own.must : LOUD.has(name) ? 3 : 0, need = weighs[name] || (own ? 300 : 60); if (!room(need, !!own, keep) && (keep < 3 || loadNow()[1] && loadNow()[0] + need > MOST * 1.1)) { H.drop++; return; }
-    { const [, mine] = loadNow(); detail = own && (strain || mine + need > OWNMOST * 0.8) ? 0.5 : 1; } // when it gets full the Sleeper's sounds are made of fewer parts, see KIT.detail
+    const keep = own ? own.must : LOUD.has(name) ? 3 : 0, need = weighs[name] || (own ? 300 : 60); if (!room(need, !!own, keep) && (keep < 3 || loadNow()[1] && loadNow()[0] + muW + need > most * 1.1)) { H.drop++; return; }
+    { const [, mine] = loadNow(); detail = own && (strain || mine + need > OWNMOST * 0.8 * most / TOP) ? 0.5 : 1; } // when it gets full the Sleeper's sounds are made of fewer parts, see KIT.detail
     lastAt[key] = t;
-    cur = { name, t, end: t, w: 0, n: 0, src: [], out: null, v: Math.min(1.5, o.v), own: !!own, keep: +keep };
+    cur = { name, t, end: t, w: 0, n: 0, src: [], wires: [], out: null, v: Math.min(1.5, o.v), own: !!own, keep: +keep };
     const d = outlet({ pan: o.pan, room: ROOM[name] || 0, loud: name === 'blastOut' || name === 'blastIn' || name === 'blastFire', beast: !!OWN[name] });
     const alt = picks[name] && VARIANTS[name] && VARIANTS[name].find(v => v.id === picks[name]); // the owner's pick for this sound, if it is not the standard one
-    try { if (alt) alt.play(d, t, o, KIT); else S[name](d, t, o); } catch (e) { lastError = name + ': ' + e.message; /* a sound must never stop the game */ }
-    if (detail === 1) weighs[name] = Math.max(cur.w, (weighs[name] || 0) * 0.9); { const g = cur; cur = null; groups.push(g); if (g.w > need) room(0, g.own, keep, g); loadNow(); } // the first time it may weigh more than was thought: then others make room before it is heard
+    const began = performance.now(); try { if (alt) alt.play(d, t, o, KIT); else S[name](d, t, o); } catch (e) { lastError = name + ': ' + e.message; diary('error in the sound ' + lastError, true); /* a sound must never stop the game */ }
+    { const d = performance.now() - began; if (d > H.slow) H.slow = d; if (pulseAt && d > pulseAt.slow) pulseAt.slow = d; }
+    if (detail === 1) weighs[name] = Math.max(cur.w, (weighs[name] || 0) * 0.9); { const g = cur; cur = null; made++; groups.push(g); if (g.w > need) room(0, g.own, keep, g); loadNow(); } // the first time it may weigh more than was thought: then others make room before it is heard
   }
 
   // ---- the engine: several to choose from (see sounds.html). Each is built once, runs all the time, and is only
@@ -650,9 +740,10 @@
       las = { lg, mix, lp, lfo, tg, tones, low: false }; }
   }
   function frame(s) {
+    { const n = performance.now(), d = n - lastFrame; if (lastFrame && !document.hidden) { if (d > H.frame) H.frame = d; if (pulseAt && d > pulseAt.frame) pulseAt.frame = d; } lastFrame = n; }
     try { guard(); } catch (e) { lastError = 'guard: ' + e.message; } if (!ac || ac.state !== 'running') return;
     const t = ac.currentTime, on = !s.paused && !muted, L = on ? s.thrust : 0, key = '' + on + (L > 0) + !!(on && s.laser) + !!s.hit + !!s.weak + !!s.wide + !!s.ear + !!(s.ear && s.ear.howl) + !!s.wind;
-    if (key === frameKey && t - frameT < 0.03 && t >= frameT) return; frameKey = key; frameT = t; // thirty times a second however fast the screen is, and at once when something is switched
+    if (key === frameKey && t - frameT < 0.03 && t >= frameT) return; frameKey = key; frameT = t; sweep(); // thirty times a second however fast the screen is, and at once when something is switched
     H.v = Math.max(H.v, voiceCount()); loadNow();
     if (ear) { // the noise meter, heard: its pitch is how full it is, going up and coming down. Harsh while the engine burns, a soft fifth while it is silent
       const q = on && !(s.ear && s.ear.howl) ? s.ear : null, k = q ? q.ear : 0, h = q ? Math.min(1, q.heard) : 0, f = 220 * Math.pow(2, 1.6 * k);
@@ -674,21 +765,31 @@
   }
 
   window.THRUST_SOUND = {
-    unlock() { // any state but running: Safari also has 'interrupted', after a call or a switch to another app
+    unlock(e) { // e: the event, if there is one
+      // any state but running: Safari also has 'interrupted', after a call or a switch to another app
       try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {} // iPad and iPhone: play even when the device is set to silent, as games do
-      if (init()) settle('touch'); },
+      const a = e && e.type; if (a && a !== 'pointerdown' && !(a === 'pointerup' && e.pointerType === 'mouse')) tapT = performance.now(); if (!init()) return; settle(a || 'touch'); if (touching() || a !== 'pointerdown') touched(a || 'touch'); },
     play, frame,
     engines: Object.keys(ENGINES).map(id => ({ id, name: ENGINES[id].name, text: ENGINES[id].text })), setEngine: useEngine, get engine() { return engId; },
     context() { return ac && ac.state === 'running' ? ac : null; },
     // Stops the audio clock itself while the game is paused or the page is out of sight, so nothing (effects, engine,
     // music) can keep sounding from a tab nobody is looking at. Started again when play resumes.
-    hush(on, why) { hushed = !!on; settle(why || 'pause'); }, musicDest() { return musicIn; }, music, to, get gen() { return gen; }, // for music.js. gen: goes up with every new mix, and whatever sounds all the time has to be built into it again
-    setVolume(v) { const was = vol; vol = Math.max(0, Math.min(1, v)); if (!was !== !vol) { diary('volume ' + Math.round(vol * 100)); if (!vol) silent = true; settle('volume'); } else if (live && ac.state === 'running') to(master.gain, vol, ac.currentTime, 0.05); },
-    setMuted(m) { if (muted === !!m) return; muted = !!m; diary(muted ? 'muted' : 'not muted'); if (muted) silent = true; settle('M key'); },
-    restart() { if (ac) { restart('asked for', touching()); if (live) resume(); } },
+    hush(on, why) { hushed = !!on; if (why === 'hidden' && ac) stale = 'the page was hidden'; settle(why || 'pause'); }, musicDest() { return musicIn; }, music, to, get gen() { return gen; }, // for music.js. gen: goes up with every new mix, and whatever sounds all the time has to be built into it again
+    setVolume(v) { const was = vol; vol = Math.max(0, Math.min(1, v)); if (!was !== !vol) { diary('volume ' + Math.round(vol * 100)); settle('volume'); } else if (live && ac.state === 'running') to(master.gain, vol, ac.currentTime, 0.05); },
+    setMuted(m) { if (muted === !!m) return; muted = !!m; diary(muted ? 'muted' : 'not muted'); settle('M key'); },
+    // "Restart sound": the last step of the ladder at once, inside the touch that asks for it, and in the pause too, with a sound to hear that it works. Resolves to whether something reached the output.
+    async renew(why) { if (!init()) return false; const quiet = hushed; tryT = quiet ? performance.now() + 4000 : 0; const nap = ms => new Promise(r => setTimeout(r, ms)); await renew(why || 'asked for'); let top = 0; const end = performance.now() + 2600;
+      while (live && performance.now() < end) { if (ac.state === 'running' && ac.currentTime > 0.05) { if (!top) { delete lastAt.pickup; play('pickup', { type: 'shield', v: 0.8 }); } await nap(120); const l = this.level(); if (l > top) top = l; if (top > 1e-4) break; } await nap(40); }
+      const heard = top > 1e-4 || !vol || muted; diary('the sound to test it: ' + (heard ? 'at the output with ' + top.toFixed(3) : 'nothing at the output'), !heard); if (heard) well(); if (quiet) { await nap(600); tryT = 0; if (hushed) settle('pause'); } return heard; },
+    shutRest: null, // the music puts here how the context of the pause menu is closed
+    set onLost(f) { onLost = f; }, get lost() { return lost; }, get rung() { return rung; }, get context_() { return ac; }, get opened() { return [opened, shut]; }, kit: KIT, // the last four for tests
     // how the sound is doing. report: since the last report, for the recording. health: one line, all of it
-    report() { const h = H; for (const k in T) if (k !== 'log') T[k] = ['v', 'n', 'w', 'gap', 'mu'].includes(k) ? Math.max(T[k], h[k]) : T[k] + h[k]; H = blank(); const o = { st: ac ? ac.state : 'none', sr: ac ? ac.sampleRate : 0, v: h.v, n: h.n, w: Math.round(h.w), or: h.orders }; for (const [k, v] of [['mu', Math.round(h.mu)], ['thin', h.thin], ['drop', h.drop], ['cut', h.cut], ['bad', h.bad], ['re', h.starts], ['late', Math.round(h.late * 1000)], ['gap', Math.round(h.gap * 1000)], ['strain', strain], ['log', h.log.length ? h.log : 0], ['err', lastError]]) if (v) o[k] = v; return o; },
-    health() { const q = k => T[k] + H[k], m = k => Math.max(T[k], H[k]); return (ac ? ac.state + ', ' + ac.sampleRate + ' Hz' : 'not started') + (live ? '' : ', switched off') + ' | now ' + (ac ? voiceCount() + ' voices, weight ' + Math.round(loadNow()[0]) : '-') + ' | peak ' + m('v') + ' voices, ' + m('n') + ' nodes, weight ' + Math.round(m('w')) + ' of ' + MOST + ' | music ' + Math.round(m('mu')) + (q('thin') ? ', ' + q('thin') + ' s with fewer parts' : '') + ' | left out ' + q('drop') + ', cut short ' + q('cut') + ' | bad values ' + q('bad') + ', restarts ' + q('starts') + ' | fell behind ' + Math.round(q('late') * 1000) + ' ms, at most ' + Math.round(m('gap') * 1000) + ' at once' + (lastError ? ' | ' + lastError : ''); },
+    report() { const h = H; for (const k in T) T[k] = ['v', 'n', 'w', 'gap', 'mu', 'slow', 'frame'].includes(k) ? Math.max(T[k], h[k]) : T[k] + h[k]; H = blank(); const log = BOX.since(), o = { st: ac ? ac.state : 'none', sr: ac ? ac.sampleRate : 0, v: h.v, n: h.n, w: Math.round(h.w), or: h.orders }; for (const [k, v] of [['mu', Math.round(h.mu)], ['thin', h.thin], ['drop', h.drop], ['cut', h.cut], ['bad', h.bad], ['re', h.starts], ['late', Math.round(h.late * 1000)], ['gap', Math.round(h.gap * 1000)], ['strain', strain], ['slow', Math.round(h.slow)], ['frame', Math.round(h.frame)], ['log', log.length ? log : 0], ['err', lastError]]) if (v) o[k] = v; return o; },
+    health() { const q = k => T[k] + H[k], m = k => Math.max(T[k], H[k]); return (ac ? ac.state + ', ' + ac.sampleRate + ' Hz' : 'not started') + (live ? '' : ', switched off') + ' | now ' + (ac ? voiceCount() + ' voices, weight ' + Math.round(loadNow()[0]) : '-') + ' | peak ' + m('v') + ' voices, ' + m('n') + ' nodes, weight ' + Math.round(m('w')) + ', the ceiling with music ' + Math.round(most) + ' | music ' + Math.round(m('mu')) + (q('thin') ? ', ' + q('thin') + ' s with fewer parts' : '') + ' | left out ' + q('drop') + ', cut short ' + q('cut') + ' | bad values ' + q('bad') + ', restarts ' + q('starts') + ' | fell behind ' + Math.round(q('late') * 1000) + ' ms, at most ' + Math.round(m('gap') * 1000) + ' at once' + (lastError ? ' | ' + lastError : ''); },
+    // One word for the pause menu, about the time before the pause: off, asleep (the device does not start), silent (nothing comes out though it should), strained (it could not keep up in the last minute), fine
+    get status() { return muted || !vol ? 'off' : !ac || ill === 'asleep' || ill === 'interrupted' ? 'asleep' : lost || ill || stood || flatLong ? 'silent' : performance.now() - strainT < 60000 ? 'strained' : 'fine'; },
+    // Everything the black box holds, as text. Nothing personal is in it, see sound-box.js
+    text() { return BOX.text(['now: ' + this.status + ', contexts opened ' + opened + ', closed ' + shut, 'in all: ' + this.health()]); },
     get muted() { return muted; }, get running() { return !!ac && ac.state === 'running'; }, get voices() { return voiceCount(); },
     // variants: [{ id, name, text, play(d, t, o, kit) }]. d: where the sound goes; t: start time; o: the game's values; kit: the helpers above.
     addVariants(name, list) { VARIANTS[name] = (VARIANTS[name] || []).concat(list); }, variantsOf(name) { return (VARIANTS[name] || []).map(v => ({ id: v.id, name: v.name, text: v.text })); },
@@ -698,6 +799,7 @@
     addLoop(f) { LOOPS.push(f); }, // f(on, t, kit), once per drawn frame: for what sounds all the time
     hold(sound, music) { if (!ac) return; const t = ac.currentTime; for (const [p, v] of [[held.gain, sound], [musicHeld.gain, music]]) to(p, v, t, v < (p.said === undefined ? 1 : p.said) ? 0.07 : 0.3); }, // silence on order: how much of the other sounds and of the music may be heard, 0 to 1
     get names() { return Object.keys(S); }, get lastError() { return lastError; },
+    stage(name) { return { bus, held, beast, musicIn, musicHeld, master, root, comp }[name]; }, // for tests
     level() { if (!meter) return 0; const b = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(b); let m = 0; for (const v of b) m = Math.max(m, Math.abs(v)); return m; },
     // for tests: share of the output's energy in bands (below 120 Hz, 120 to 300, 300 to 1000, above 1000)
     bands() { if (!meter) return null; const b = new Float32Array(meter.frequencyBinCount); meter.getFloatFrequencyData(b); const hz = ac.sampleRate / meter.fftSize, o = [0, 0, 0, 0];

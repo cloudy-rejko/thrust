@@ -27,7 +27,7 @@ function crushRun() {
 function armsRock(r, clear, speed) {
   if (r.doomed) return true;
   if (r.held || r.lode) { if (ship.sledge > 0 && clear < 6) sledgeStop(); return false; }
-  if (ship.sledge > 0) { if (clear < (ship.haul ? HAUL.near : 6)) { crushLater(r, 'sledge'); return true; } return false; }
+  if (ship.sledge > 0) { if (clear < 6) { crushLater(r, 'sledge'); return true; } return false; } // what the wall of air ahead has missed, see sledgeWall
   if (r.soft > 0 && clear < SOFT.reach && speed >= SOFT.speed) { crushLater(r, 'soft'); return true; } // Hot Rubble
   if (ploughs(r.size, speed) && clear < PLOUGH.reach && !(r.ramT > simTime - 1)) { crushLater(r, 'plough'); return true; }
   return false;
@@ -251,6 +251,7 @@ function dropTable(name) { // before its first wave a weapon's weight goes to La
   const w = Object.assign({}, DROPS[name]);
   for (const t in ARM_FROM) if (!armOpen(t)) { w.lance += w[t] / 2; w.scatter += w[t] / 2; delete w[t]; }
   if (LAB) for (const t in ARM_FROM) if (w[t]) w[t] *= 3; // the lab shows the new ones
+  if (!LAB) for (const t of ['lance', 'scatter', 'backdraft', 'sledge']) if (w[t]) w[t] *= ARMS_MORE[actIdx()]; // more of the drops are weapons early in a run
   return w;
 }
 function labStock() { // the lab fills an empty button at the start of every wave, with a new weapon that is not carried yet
@@ -543,39 +544,66 @@ function laneRim(c, off) { // with the ship: a bright stroke along either side w
   for (const [w, a, col] of [[11, 0.25, LANE.rgb], [4, 1, LANE.rgb], [1.5, 1, '255,245,252']]) { c.strokeStyle = 'rgba(' + col + ',' + (a * f).toFixed(3) + ')'; c.lineWidth = w; c.beginPath(); for (const s of [-1, 1]) { c.moveTo(-20, 41 * s); c.lineTo(20, 41 * s); c.lineTo(36, 29 * s); } c.stroke(); } c.restore();
 }
 
-// ---------- Sledge: a shock front that pulverises what is close ahead, then the ship itself is the shot ----------
-const SLEDGE = { t: 0.7, speed: 1300, reach: 420, half: 40 * Math.PI / 180, heavy: 600 }, SLEDGE_DIE = { hound: 1, magpie: 1, pike: 1 };
+// ---------- Sledge: a shock front that pulverises what is close ahead, and goes on with the ship as a wall of air for the whole charge ----------
+// The front breaks a cone SLEDGE.reach deep at once. From then on the wall stands before the bow, SLEDGE.lead ahead of it in the middle and less at its
+// sides, and does to all it meets, SLEDGE.wall to either side of the flight, what the front did. One shot, front, wall and hull (SHOT.charge): it breaks one part
+// of a boss, and what does not die of it takes the blow once a charge (SLEDGED). drag: how much of the ordinary drag is left, so that the ship comes out fast.
+const SLEDGE = { t: 0.9, speed: 1300, drag: 1 / 3, reach: 420, half: 40 * Math.PI / 180, wall: 175, lead: 120, back: 40, heavy: 600 }, SLEDGED = new Set(), SLEDGE_DIE = { hound: 1, magpie: 1, pike: 1 };
 const SHOCK_KILL = { hound: 1, magpie: 1, pike: 1, burr: 1, sentry: 1, courier: 1, anchor: 1, threader: 1, harker: 1, limpet: 1, stiller: 1 }; // what the shock front destroys outright, armour or not. Everything else takes SLEDGE.heavy, or loses a part of itself: see hurt() of each
 const FORK_FOES = Object.assign({ drum: 1, bollard: 1, vault: 1 }, SHOCK_KILL); // what a fork of the Trident touches: every machine but the bosses
 let fronts = []; // shock fronts still on screen: { x, y, a, age, life, id }
 // Is a round thing at (x, y) in the cone? The cone is far shorter than half the world is high, so the nearest wrapped place is the only one to try.
+const roundAt = (ox, oy, R) => (x, y, r) => Math.hypot(wrapDelta(x - ox, WORLD_W), wrapDelta(y - oy, WORLD_H)) - r < R; // the same all round, for Second Swing
 function coneAt(ox, oy, a, R = SLEDGE.reach) { return (x, y, r) => { const dx = wrapDelta(x - ox, WORLD_W), dy = wrapDelta(y - oy, WORLD_H), d = Math.hypot(dx, dy) || 1e-6; return d <= r || (d - r < R && Math.abs(wrapAngle(Math.atan2(dy, dx) - a)) < SLEDGE.half + Math.asin(Math.min(1, r / d))); }; }
 function kilnBash(e) { // the port nearest the ship takes it twice over, open or shut
   if (shotDone(e, 'sledge')) return false; // the second Sledge of a Parting Shot
   const at = v => { const p = ventAt(e, v); return foeDist({ x: p[0], y: p[1] }, ship); }, v = e.vents.filter(q => !q.dead).sort((p, q) => at(p) - at(q))[0]; if (!v) return false; v.hp -= 2 * SLEDGE.heavy * might(); v.flash = 0.2; return v.hp <= 0 ? killVent(e, v, 'sledge') : false;
 }
-function shockFront(ca, sa, R) { // returns what it broke. R: how deep, if not SLEDGE.reach
-  const inCone = coneAt(ship.x, ship.y, ship.a, R); let kills = 0; BLOW.ca = ca; BLOW.sa = sa; BLOW.cone = inCone;
+function shockFront(ca, sa, inCone = coneAt(ship.x, ship.y, ship.a)) { // returns what it broke. inCone: where it strikes, if not in the cone ahead
+  let kills = 0; BLOW.ca = ca; BLOW.sa = sa;
   const list = rocks.filter(r => inCone(r.x, r.y, r.hitR)), n = pulverise(list, 'sledge', ca, sa); // with the pieces, and their pieces: only ore is left
   for (const r of list) if (!r.lode) burst(r.x, r.y, 8 + 5 * r.size, 620, '#ffffff', 0.4);
-  for (const e of enemies.slice()) {
-    if (e.state === 'wait' || enemies.indexOf(e) < 0) continue;
-    if (!inCone(e.x, e.y, e.r) && !(e.kind === 'threader' && e.seg.some(o => o && inCone(o.x, o.y, 14)))) continue;
-    if (SHOCK_KILL[e.kind]) { killEnemy(e, 'sledge'); kills++; }
-    else if (e.kind === 'kiln' ? kilnBash(e) : damageEnemy(e, SLEDGE.heavy * might(), 'sledge')) kills++;
-  }
+  for (const e of enemies.slice()) if (sledgeHits(e, inCone)) kills++;
   return [n, kills];
 }
+function sledgeHits(e, inside) { // the front or the wall meets a machine. True if it dies of it
+  if (e.state === 'wait' || enemies.indexOf(e) < 0) return false;
+  if (!inside(e.x, e.y, e.r) && !(e.kind === 'threader' && e.seg.some(o => o && inside(o.x, o.y, 14)))) return false;
+  if (SHOCK_KILL[e.kind]) { killEnemy(e, 'sledge'); return true; }
+  const parts = e.kind === 'dredger' || e.kind === 'slab' || e.kind === 'sleeper'; if (!parts) SLEDGED.add(e); // those ask BLOW.cone which part it is: the blow is spent on the first that is met, and crust, asked for without a size, costs nothing
+  BLOW.cone = (x, y, r) => { const q = inside(x, y, r); if (q && r > 0) SLEDGED.add(e); return q; };
+  return e.kind === 'kiln' ? kilnBash(e) : damageEnemy(e, SLEDGE.heavy * might(), 'sledge');
+}
+const wallAt = (al, off, r) => al > -SLEDGE.back - r && off < SLEDGE.wall + r && al < SLEDGE.lead * (1 - 0.6 * Math.min(1, off / SLEDGE.wall) ** 2) + r; // is it in the wall? al along the flight from the ship, off to the side of it
+function sledgeWall() { // once a step of the charge, after the ship has moved
+  const v = Math.hypot(ship.vx, ship.vy) || 1, ca = ship.vx / v, sa = ship.vy / v, inside = (x, y, r) => { const dx = wrapDelta(x - ship.x, WORLD_W), dy = wrapDelta(y - ship.y, WORLD_H); return wallAt(dx * ca + dy * sa, Math.abs(dx * sa - dy * ca), r); };
+  const l = furrows[furrows.length - 1]; if (!l || l.id !== ship.sledgeId || Math.hypot(wrapDelta(ship.x - l.x, WORLD_W), wrapDelta(ship.y - l.y, WORLD_H)) >= 26) furrows.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), ux: ca, uy: sa, t: simTime, id: ship.sledgeId, n: furrowN++ });
+  const list = rocks.filter(r => !r.doomed && !r.held && !(r.lode && SLEDGED.has(r)) && inside(r.x, r.y, r.hitR)); // what a Cairn holds is for the hull, and stops it
+  if (list.length) { const p0 = particles.length; for (const r of list) if (r.lode) SLEDGED.add(r); shotWith(SHOT.charge, () => { game.sledged = (game.sledged || 0) + pulverise(list, 'sledge', ca, sa); }); for (const r of list) if (!r.lode) burst(r.x, r.y, 2 + 2 * r.size, 560, '#ffffff', 0.3); game.shake = Math.max(game.shake || 0, 0.16);
+    let to = p0; for (let i = p0; i < particles.length; i++) if (particles[i].color === 'text' || i % 5 < 2) particles[to++] = particles[i]; particles.length = to; } // two in five of the splinters are plenty behind a wall this bright, and a charge through a dense field costs what a Blast in it costs
+  BLOW.ca = ca; BLOW.sa = sa; shotWith(SHOT.charge, () => { for (const e of enemies.slice()) if (!SLEDGED.has(e)) sledgeHits(e, inside); });
+}
 function fireSledge(ca, sa) {
-  SHOT.charge = SHOT.now; sfx('sledge'); const [n, kills] = shockFront(ca, sa); // the sound first, so that the breaking rocks cannot crowd it out
-  const v = Math.max(SLEDGE.speed, Math.hypot(ship.vx, ship.vy)); ship.vx = ca * v; ship.vy = sa * v; ship.sledge = sledgeTime(); ship.sledgeA = ship.a; game.sledged = 0; ship.haul = up('haul') ? v : 0; if (ship.haul) haulGo();
+  SHOT.charge = SHOT.now; SLEDGED.clear(); sfx('sledge', null, null, { t: sledgeTime() }); const [n, kills] = shockFront(ca, sa); // the sound first, so that the breaking rocks cannot crowd it out
+  const v = Math.max(SLEDGE.speed, Math.hypot(ship.vx, ship.vy)); ship.vx = ca * v; ship.vy = sa * v; ship.sledge = sledgeTime(); ship.sledgeId = stepCount; game.sledged = 0; ship.haul = up('haul') ? v : 0; if (ship.haul) haulGo();
   ship.loudT = Math.max(ship.loudT || 0, ship.sledge); GEAR.hinge = 0;
   game.shake = Math.max(game.shake || 0, 0.55); game.flash = { t: 0.16, rgb: '244,246,255', a: 0.3 };
   fronts.push({ x: ship.x, y: ship.y, a: ship.a, age: 0, life: 0.55, id: stepCount });
   blasts.push({ x: mod(ship.x - ca * 30, WORLD_W), y: mod(ship.y - sa * 30, WORLD_H), age: 0, life: 0.35, R: 130, color: '225,232,255' });
   logEvent({ k: 'alt', type: 'sledge', kills: n + kills, rocks: n, left: firedLeft, slot: firedBy });
 }
-function drawFront(c, q, x, y) { // a wall of pressure that runs out to the edge of the cone in a tenth of a second, and the dust it leaves
+function drawRound(c, q, x, y) { // Second Swing: the front goes out all round, as far as it breaks, and leaves a ring of powder
+  const t = q.age, h = (i, k) => hash(q.id, i, k), run = clamp(t / 0.13, 0, 1), R = q.round * (0.25 + 0.75 * (1 - (1 - run) * (1 - run))), f = clamp(1 - (t - 0.11) / 0.26, 0, 1), dust = clamp(t / 0.08, 0, 1) * clamp((q.life - t) / 0.4, 0, 1);
+  c.save(); c.translate(x, y);
+  for (let i = 0; i < 34; i++) { const w = (i + h(i, 1)) / 34 * 6.2832, r = R * (0.45 + 0.5 * h(i, 2)) * (1 + 0.15 * t); c.fillStyle = 'rgba(' + (h(i, 4) < 0.4 ? '150,152,160' : '92,94,102') + ',' + (0.24 * dust).toFixed(3) + ')'; c.beginPath(); c.arc(Math.cos(w) * r, Math.sin(w) * r, (18 + 34 * h(i, 3)) * (0.7 + 1.1 * t), 0, 6.2832); c.fill(); }
+  if (f > 0) { c.globalCompositeOperation = 'lighter'; const th = 0.4 + 0.6 * f;
+    const g = c.createRadialGradient(0, 0, R * 0.3, 0, 0, R); g.addColorStop(0, 'rgba(200,212,255,0)'); g.addColorStop(1, 'rgba(214,224,255,' + (0.3 * f).toFixed(3) + ')'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, R, 0, 6.2832); c.fill();
+    for (const [r, w, col, al] of [[R - 26 * th, 52 * th, '170,190,255', 0.28], [R - 14 * th, 28 * th, '214,224,255', 0.55], [R - 5 * th, 10 * th, '255,255,255', 1], [R * 0.68, 9, '190,204,255', 0.4]]) { c.strokeStyle = 'rgba(' + col + ',' + (al * f).toFixed(3) + ')'; c.lineWidth = w; c.beginPath(); c.arc(0, 0, r, 0, 6.2832); c.stroke(); }
+    c.lineCap = 'round'; for (let i = 0; i < 30; i++) { const w = (i + h(i, 5)) / 30 * 6.2832, r1 = R * (0.75 + 0.25 * h(i, 6)), r0 = r1 * (0.4 + 0.4 * h(i, 7)); c.strokeStyle = 'rgba(255,255,255,' + ((0.2 + 0.5 * h(i, 8)) * f).toFixed(3) + ')'; c.lineWidth = 1.5 + 3 * h(i, 9); c.beginPath(); c.moveTo(Math.cos(w) * r0, Math.sin(w) * r0); c.lineTo(Math.cos(w) * r1, Math.sin(w) * r1); c.stroke(); }
+    glow(c, '255,255,255', 0, 0, 260 * f, f); }
+  c.restore();
+}
+function drawFront(c, q, x, y) { if (q.round) { drawRound(c, q, x, y); return; } // a wall of pressure that runs out to the edge of the cone in a tenth of a second, and the dust it leaves
   const t = q.age, h = (i, k) => hash(q.id, i, k), run = clamp(t / 0.12, 0, 1), R = SLEDGE.reach * (q.k || 1) * (0.22 + 0.78 * (1 - (1 - run) * (1 - run))), f = clamp(1 - (t - 0.1) / 0.24, 0, 1), dust = clamp(t / 0.08, 0, 1) * clamp((q.life - t) / 0.4, 0, 1), H = SLEDGE.half;
   c.save(); c.translate(x, y); c.rotate(q.a);
   for (let i = 0; i < 30; i++) { // ground to powder: grey clouds, thickest at the far edge
@@ -594,14 +622,14 @@ function drawFront(c, q, x, y) { // a wall of pressure that runs out to the edge
   c.restore();
 }
 // ---------- Long Haul: the charge of the Sledge goes on, and does not slow down ----------
-// The shock front is not changed. The charge lasts as long as the card says and holds its speed all the way: no drag, no current, no pull. It crushes the
-// rocks, and the machines that die under a Sledge, that come within HAUL.near of the hull; what stops a Sledge stops it as before, on contact. The ship
-// comes out of it at full speed. From epic on the flight bends toward the nose. It is still one shot with its front (SHOT.charge): one part of a boss.
-const HAUL = { near: 40, turn: [0, 0, 90, 180], fade: 1.1, rgb: '214,222,255' }; // turn: degrees a second, by rarity. fade: how long the furrows stay
+// The front and the wall are those of any Sledge. The charge lasts as long as the card says and holds its speed all the way: no drag, no current, no pull. The
+// ship comes out of it at full speed. From epic on the flight bends toward the nose, and the wall with it. It is still one shot (SHOT.charge): one part of a boss.
+const HAUL = { blade: 40, turn: [0, 0, 90, 180], fade: 1.1, rgb: '214,222,255' }; // turn: degrees a second, by rarity. blade: how far beside the hull the blade is drawn. fade: how long the furrows stay
 const sledgeTime = () => up('haul') ? cv('haul') : SLEDGE.t, haulLong = () => cv('haul') * SLEDGE.speed;
+const sledgeFar = () => up('haul') ? haulLong() : sledgeLong(), sledgeDrag = () => ship.sledge > 0 ? SLEDGE.drag : 1; // how far a charge goes now; the drag, times this
 const haulRate = () => up('haul') ? HAUL.turn[best(ranksOf('haul'))] * Math.PI / 180 : 0;
-const sledgeLong = () => SLEDGE.speed * P.dragTau * (1 - Math.exp(-SLEDGE.t / P.dragTau)); // how far the plain charge goes
-let furrows = []; // the two grooves it presses into the dust: { x, y, ux, uy, t, id }, one every 26 units
+const sledgeLong = () => SLEDGE.speed * P.dragTau / SLEDGE.drag * (1 - Math.exp(-SLEDGE.t * SLEDGE.drag / P.dragTau)); // how far the plain charge goes
+let furrows = [], furrowN = 0; // the two grooves a charge presses into the dust, one at each end of its wall: { x, y, ux, uy, t, id, n }, one every 26 units
 function haulBend(vx, vy, dt) { // the flight one step on: turned to the nose, always as fast. The path preview asks here as well
   const a = Math.atan2(vy, vx), m = haulRate() * dt, b = a + clamp(wrapAngle(ship.a - a), -m, m); return [Math.cos(b) * ship.haul, Math.sin(b) * ship.haul];
 }
@@ -609,21 +637,29 @@ function haulStep(dt) { // once a step, after drag, currents and pulls and befor
   if (!(ship.sledge > 0) || !ship.haul || game.state === 'dead') return;
   if (Math.hypot(ship.vx, ship.vy) < 0.75 * ship.haul || Math.cos(Math.atan2(ship.vy, ship.vx) - ship.haulA) < 0.6) { sledgeStop(); return; } // something has thrown it back since the last step
   [ship.vx, ship.vy] = haulBend(ship.vx, ship.vy, dt); ship.haulA = Math.atan2(ship.vy, ship.vx);
-  const l = furrows[furrows.length - 1]; if (!l || l.id !== ship.haulId || Math.hypot(wrapDelta(ship.x - l.x, WORLD_W), wrapDelta(ship.y - l.y, WORLD_H)) >= 26) furrows.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), ux: Math.cos(ship.haulA), uy: Math.sin(ship.haulA), t: simTime, id: ship.haulId });
 }
-function haulGo() { ship.haulA = ship.a; ship.haulId = stepCount; sfx('haul', null, null, { t: ship.sledge }); }
+function haulGo() { ship.haulA = ship.a; sfx('haul', null, null, { t: ship.sledge }); }
 function haulOut() { // the end of it, if nothing solid was in the way: the blade folds in and the ship flies on as fast
   const a = Math.atan2(ship.vy, ship.vx), c = Math.cos(a), s = Math.sin(a), x = mod(ship.x, WORLD_W), y = mod(ship.y, WORLD_H); sfx('haulOut'); logEvent({ k: 'haulout', speed: Math.round(ship.haul) });
   blasts.push({ x, y, age: 0, life: 0.3, R: 120, color: HAUL.rgb });
   for (let i = 0; i < 18; i++) { const w = a + (i % 2 ? 1 : -1) * rnd(0.5, 1.3), v = rnd(160, 520), o = (i % 2 ? 1 : -1) * rnd(20, 56); particles.push({ x: x - s * o, y: y + c * o, vx: ship.vx * 0.55 + Math.cos(w) * v, vy: ship.vy * 0.55 + Math.sin(w) * v, age: 0, life: rnd(0.25, 0.55), color: i % 3 ? '#d6deff' : '#ffffff', size: rnd(3, 7), spin: rnd(-12, 12) }); }
 }
-function haulBlade(c, off, k) { // with the ship, along its own axis: a plough blade as wide as what it crushes, from the bow back to both furrows
-  const w = SHIP_R + HAUL.near; c.save(); c.rotate(off); c.lineCap = 'round'; c.lineJoin = 'round';
+function haulBlade(c, off, k) { // with the ship, along its own axis: a plough blade at the bow, the mark of the card. What breaks the rocks is the wall ahead of it
+  const w = SHIP_R + HAUL.blade; c.save(); c.rotate(off); c.lineCap = 'round'; c.lineJoin = 'round';
   for (const [l, a, col] of [[15, 0.2, HAUL.rgb], [6, 0.75, HAUL.rgb], [2.2, 1, '255,255,255']]) { c.strokeStyle = 'rgba(' + col + ',' + (a * k).toFixed(3) + ')'; c.lineWidth = l; c.beginPath(); c.moveTo(-26, -w); c.quadraticCurveTo(20, -w * 0.72, 62, 0); c.quadraticCurveTo(20, w * 0.72, -26, w); c.stroke(); }
   for (const s of [-1, 1]) glow(c, HAUL.rgb, -26, s * w, 52, 0.8 * k); c.restore();
 }
-function drawFurrows(c, nx, ny) { // two grooves in the dust, dark with a white lip, that fill up again. In five shades, each side one stroke of the brush for each
-  const N = 5, w = SHIP_R + HAUL.near, shade = Array.from({ length: N }, () => []);
+function drawWall(c, a, k) { // the wall of air itself, at the ship: the front that was struck, stretched along the flight. a: where the flight goes, k: how strong. As wide as what it breaks
+  const at = (u, d) => { const o = u * SLEDGE.wall; c.lineTo(SLEDGE.lead * (1 - 0.6 * u * u) - d, o); }, bow = (d, w, col, al) => { c.fillStyle = 'rgba(' + col + ',' + (al * k).toFixed(3) + ')'; c.beginPath(); for (let i = 0; i <= 20; i++) at(i / 10 - 1, d); for (let i = 20; i >= 0; i--) { const u = i / 10 - 1; at(u, d + w * Math.pow(1 - u * u, 0.7) + 1.5); } c.closePath(); c.fill(); };
+  c.save(); c.translate(ship.x, ship.y); c.rotate(a); c.globalCompositeOperation = 'lighter';
+  const g = c.createLinearGradient(SLEDGE.lead, 0, -190, 0); g.addColorStop(0, 'rgba(205,216,255,' + (0.2 * k).toFixed(3) + ')'); g.addColorStop(1, 'rgba(170,190,255,0)'); c.fillStyle = g; c.beginPath(); for (let i = 0; i <= 20; i++) at(i / 10 - 1, 0); c.lineTo(-190, SLEDGE.wall * 0.9); c.lineTo(-190, -SLEDGE.wall * 0.9); c.closePath(); c.fill(); // the pressed air behind it
+  bow(-8, 64, '170,190,255', 0.26); bow(-3, 34, '214,224,255', 0.5); bow(0, 13, '255,255,255', 0.95); bow(52, 10, '190,204,255', 0.3);
+  c.lineCap = 'round'; c.lineWidth = 2.5; for (let i = 0; i < 14; i++) { const u = ((i + hash(i, 3, stepCount >> 2)) / 14 * 2 - 1) * 0.96, l = 30 + 90 * hash(i, 5, stepCount >> 2), x = SLEDGE.lead * (1 - 0.6 * u * u) - 20 - 70 * hash(i, 7, stepCount >> 2); c.strokeStyle = 'rgba(235,240,255,' + ((0.2 + 0.4 * hash(i, 9, stepCount >> 2)) * k).toFixed(3) + ')'; c.beginPath(); c.moveTo(x, u * SLEDGE.wall); c.lineTo(x - l, u * SLEDGE.wall); c.stroke(); } // grit that streams through it
+  c.restore();
+}
+function drawFurrows(c, nx, ny) { // two grooves in the dust, dark with a white lip, that fill up again, and the powder between them. In five shades, each side one stroke of the brush for each
+  for (const q of furrows) { if (q.n % 2) continue; const t = simTime - q.t, f = clamp(t / 0.08, 0, 1) * clamp(1 - t / HAUL.fade, 0, 1), x = nx(q.x), y = ny(q.y); for (let i = 0; i < 3; i++) { const o = (hash(q.n, i, 1) - 0.5) * 1.8 * SLEDGE.wall, l = 40 * (hash(q.n, i, 2) - 0.5), z = (20 + 30 * hash(q.n, i, 3)) * (0.7 + 0.8 * t); c.fillStyle = 'rgba(' + (hash(q.n, i, 4) < 0.4 ? '150,152,160' : '92,94,102') + ',' + (0.18 * f).toFixed(3) + ')'; c.beginPath(); c.arc(x - q.uy * o + q.ux * l, y + q.ux * o + q.uy * l, z, 0, 6.2832); c.fill(); } }
+  const N = 5, w = SLEDGE.wall, shade = Array.from({ length: N }, () => []);
   for (let i = 1; i < furrows.length; i++) { const p = furrows[i - 1], q = furrows[i]; if (p.id !== q.id) continue; const x0 = nx(p.x), y0 = ny(p.y), x1 = nx(q.x), y1 = ny(q.y); if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 200) continue; shade[Math.min(N - 1, Math.floor(N * (simTime - q.t) / HAUL.fade))].push([p, q, x0, y0, x1, y1]); }
   c.save(); c.lineCap = 'butt';
   for (const [l, a, col, o] of [[11, 0.5, '6,8,12', 0], [7, 0.22, HAUL.rgb, 0], [2.4, 0.95, '240,244,255', 5]]) for (let i = 0; i < N; i++) { if (!shade[i].length) continue; c.strokeStyle = 'rgba(' + col + ',' + (a * (1 - i / N)).toFixed(3) + ')'; c.lineWidth = l; c.beginPath();
@@ -632,7 +668,7 @@ function drawFurrows(c, nx, ny) { // two grooves in the dust, dark with a white 
 }
 function haulSight(c) { // while a Sledge is on a button: the lane the charge would clear, and where it ends
   if (!up('haul') || ship.sledge > 0) return; const s = [ship.alt, ship.alt2].findIndex(q => q.type === 'sledge' && q.n > 0); if (s < 0) return;
-  const L = Math.max(SLEDGE.speed, Math.hypot(ship.vx, ship.vy)) * cv('haul'), w = SHIP_R + HAUL.near, q = (s ? ship.altWait2 : ship.altWait) > 0 ? 0.4 : 1; c.save(); c.translate(ship.x, ship.y); c.rotate(ship.a);
+  const L = Math.max(SLEDGE.speed, Math.hypot(ship.vx, ship.vy)) * cv('haul'), w = SLEDGE.wall, q = (s ? ship.altWait2 : ship.altWait) > 0 ? 0.4 : 1; c.save(); c.translate(ship.x, ship.y); c.rotate(ship.a);
   const g = c.createLinearGradient(80, 0, L, 0); g.addColorStop(0, 'rgba(' + HAUL.rgb + ',0)'); g.addColorStop(0.2, 'rgba(' + HAUL.rgb + ',' + 0.24 * q + ')'); g.addColorStop(1, 'rgba(' + HAUL.rgb + ',' + 0.34 * q + ')');
   c.strokeStyle = g; c.lineWidth = 2; c.setLineDash([26, 14]); c.beginPath(); for (const o of [-w, w]) { c.moveTo(80, o); c.lineTo(L, o); } c.stroke(); c.setLineDash([]);
   c.strokeStyle = 'rgba(' + HAUL.rgb + ',' + 0.6 * q + ')'; c.lineWidth = 3; c.lineJoin = 'miter'; c.beginPath(); c.moveTo(L - 26, -w); c.lineTo(L + 10, 0); c.lineTo(L - 26, w); c.stroke(); c.restore();
@@ -727,7 +763,7 @@ function lastPips(c) { // with the ship, along its own axis. Two shells beside t
 function echoSight(c) { // between the two shots: a ring that closes on the ship until the second goes off, and where it will go
   for (const q of echoes) { const u = clamp(1 - q.t / LASTS.wait, 0, 1), rgb = PICK[q.type].rgb, R = 118 - 70 * u; c.save(); c.translate(ship.x, ship.y); c.rotate(ship.a); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
     for (const [w, a, col] of [[13, 0.25, rgb], [5, 1, rgb], [1.8, 1, '255,255,255']]) { c.strokeStyle = 'rgba(' + col + ',' + (a * (0.45 + 0.55 * u)).toFixed(3) + ')'; c.lineWidth = w; c.beginPath(); for (let i = 0; i < 4; i++) { const h = 0.4 + 0.36 * u, m = Math.PI / 4 + i * Math.PI / 2; c.moveTo(Math.cos(m - h) * R, Math.sin(m - h) * R); c.arc(0, 0, R, m - h, m + h); } c.stroke(); }
-    const back = q.type === 'backdraft' ? -1 : 1, L = back < 0 ? BACK.len : q.type === 'scatter' ? 560 * chokeLong() : q.type === 'sledge' ? 620 : 900, h = q.type === 'scatter' ? 0.475 : back < 0 ? flameHalf() : 0, g = c.createLinearGradient(0, 0, back * L, 0); g.addColorStop(0.1, 'rgba(' + rgb + ',0)'); g.addColorStop(0.25, 'rgba(' + rgb + ',' + (0.4 + 0.5 * u).toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    const back = q.type === 'backdraft' ? -1 : 1, L = back < 0 ? BACK.len : q.type === 'scatter' ? 560 * chokeLong() : q.type === 'sledge' ? sledgeFar() - 40 : 900, h = q.type === 'scatter' ? 0.475 : back < 0 ? flameHalf() : 0, g = c.createLinearGradient(0, 0, back * L, 0); g.addColorStop(0.1, 'rgba(' + rgb + ',0)'); g.addColorStop(0.25, 'rgba(' + rgb + ',' + (0.4 + 0.5 * u).toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + rgb + ',0)');
     c.strokeStyle = g; c.lineWidth = 3.5; c.beginPath(); for (const a of h ? [-h, h] : [0]) { c.moveTo(back * 70 * Math.cos(a), 70 * Math.sin(a)); c.lineTo(back * L * Math.cos(a), L * Math.sin(a)); } c.stroke(); c.restore(); }
 }
 function sledgeStop(again) { if (!(ship.sledge > 0)) return; if (!again) swingLater(SHOT.charge); // Second Swing
@@ -744,8 +780,8 @@ function armsStep(dt) { // once a step, before the ship moves
   for (let i = jets.length - 1; i >= 0; i--) { const j = jets[i]; j.age += dt; if (j.age < 0.2) { const k = 1 - j.age / 0.2, bx = ship.x + Math.cos(j.a) * 22, by = ship.y + Math.sin(j.a) * 22; j.x += wrapDelta(bx - j.x, WORLD_W) * Math.min(1, 12 * k * dt + (j.age < 0.07 ? 1 : 0)); j.y += wrapDelta(by - j.y, WORLD_H) * Math.min(1, 12 * k * dt + (j.age < 0.07 ? 1 : 0)); } // it burns at the bell for a moment, then the ship leaves it behind
     if (j.age >= j.life) jets.splice(i, 1); }
 }
-function sledgeFoes() { // before the enemies take their own step: what dies under it, and what ends the run. Anything not named here ends it, by an ordinary ram.
-  if (!(ship.sledge > 0)) return; const wide = ship.haul ? HAUL.near : 4; // Long Haul: what dies under it does so as far out as the rocks. What stops it still has to be touched
+function sledgeFoes() { // before the enemies take their own step: what the wall meets, what still dies under the hull, and what ends the run. Anything not named here ends it, by an ordinary ram.
+  if (!(ship.sledge > 0)) return; sledgeWall(); const wide = 4;
   for (const e of enemies.slice()) {
     if (e.state === 'wait') continue; const F = FOES[e.kind];
     let dies = (SLEDGE_DIE[e.kind] && !e.lead) || (e.kind === 'burr' && e.fold > 0), hit = foeDist(e, ship) < e.r + SHIP_R + (dies ? wide : e.kind === 'burr' ? 14 : e.kind === 'anchor' ? 12 : 4);
@@ -773,12 +809,12 @@ function armsGlow(c) { // with the ship, along its own axis: what is fitted and 
   }
   c.globalCompositeOperation = 'source-over';
 }
-function armsReset() { deepReset(); echoes = []; burning = null; lanes = []; GEAR.lane = false; GEAR.lastW = -1; GEAR.lastN = 0; casts = []; slugs = []; castNow = null; GEAR.forged = -1; GEAR.smith = GEAR.smithT = 0; SHOT.charge = null; furrows = []; cuts = []; slide.on = false; slide.show = 0; ship.haul = ship.sledge = ship.loudT = ship.loud = ship.surge = 0; GEAR.hinge = GEAR.slide = GEAR.roll = GEAR.rollT = GEAR.brake = 0; GEAR.braked = -1; GEAR.bent = []; jets = []; fronts = []; ringStars = []; skids = []; crushQueue.length = 0; }
+function armsReset() { deepReset(); echoes = []; burning = null; lanes = []; GEAR.lane = false; GEAR.lastW = -1; GEAR.lastN = 0; casts = []; slugs = []; castNow = null; GEAR.forged = -1; GEAR.smith = GEAR.smithT = 0; SHOT.charge = null; SLEDGED.clear(); furrows = []; cuts = []; slide.on = false; slide.show = 0; ship.haul = ship.sledge = ship.loudT = ship.loud = ship.surge = 0; GEAR.hinge = GEAR.slide = GEAR.roll = GEAR.rollT = GEAR.brake = 0; GEAR.braked = -1; GEAR.bent = []; jets = []; fronts = []; ringStars = []; skids = []; crushQueue.length = 0; }
 function botArm(t, objs, inLine, cluster, sentryAhead) { // whether the bot fires a pickup weapon of kind t now
   const ca = Math.cos(ship.a), sa = Math.sin(ship.a);
   if (t === 'backdraft') { if (botBrake(objs)) return true; let n = 0; if (up('slow') && !burning) { const h = Math.cos(flameHalf()); for (const o of objs) if (o.k === 'rock' && Math.hypot(o.x, o.y) - (o.r || 0) < 330 && -(o.x * ca + o.y * sa) > Math.hypot(o.x, o.y) * h) n += o.size; if (n >= 5) return true; n = 0; } for (const o of objs) if ((o.k === 'hound' || (o.k === 'foe' && o.shoot)) && Math.hypot(o.x, o.y) < 330 && -(o.x * ca + o.y * sa) > Math.hypot(o.x, o.y) * 0.92) n++; return n >= 1; }
-  if (t === 'sledge') { const far = up('haul') ? haulLong() : 640, side = up('haul') ? HAUL.near : 0; let n = 0; for (const o of objs) { const al = o.x * ca + o.y * sa, off = Math.abs(o.x * sa - o.y * ca), rock = o.k === 'rock', near = al > 0 && Math.hypot(o.x, o.y) - (o.r || 0) < SLEDGE.reach * 0.9 && off < al * 0.8;
-    if (near && o.k === 'hound') n += 2; if (rock && near) n += o.size; else if (al > 0 && al < far && off < (o.r || 0) + (rock ? 20 + side : 20)) { if (rock) n += o.size; else if (o.k !== 'hound' && o.k !== 'ore' && o.k !== 'pickup') return false; } } return n >= 6; }
+  if (t === 'sledge') { const far = sledgeFar(), side = SLEDGE.wall; let n = 0; for (const o of objs) { const al = o.x * ca + o.y * sa, off = Math.abs(o.x * sa - o.y * ca), rock = o.k === 'rock', near = al > 0 && Math.hypot(o.x, o.y) - (o.r || 0) < SLEDGE.reach * 0.9 && off < al * 0.8;
+    if (near && o.k === 'hound') n += 2; if (rock && near) n += o.size; else if (al > 0 && al < far && off < (o.r || 0) + (rock ? 20 + side : 20)) { if (rock) n += o.size; else if (o.k !== 'hound' && o.k !== 'ore' && o.k !== 'pickup' && !SHOCK_KILL[o.k]) return false; } } return n >= 10; }
   if (t === 'scatter' && up('ring')) { let n = 0; for (const o of objs) if ((o.k === 'rock' || o.k === 'hound' || o.shoot) && Math.hypot(o.x, o.y) - (o.r || 0) < 0.8 * ringReach(ringRank())) n += o.k === 'rock' ? 1 : 1.5; if (n >= 5) return true; } // in the middle of things, wherever the nose points
   return inLine && (sentryAhead || cluster >= 3);
 }

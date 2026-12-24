@@ -78,7 +78,8 @@ const SLEEP = {
     share: { lance: 1, sledge: 1, backdraft: 1, scatter: 0.12, bow: 0.5, blast: { out: 1, in: 0, crush: 0 } }, // one shot, one knot. A Blast also strips all the crust it reaches
     every: [5.2, 4.8, 4.4, 4.0], breath: [0.2, 0.4, 0.55, 0.8], swell: [18, 26, 34, 40], loosen: 0.35, cost: 5, // a breath, by knots broken; in it, as shares: the crust brightens until the first, swells until the second, stays until the third, sinks until the fourth; how far; from which share the knots sit loose; what it costs to be touched by it
     heart: [2.4, 2.1, 1.8, 1.5], // seconds from one beat of its heart to the next, by knots broken
-    step: 90, horns: 2, most: 75, hush: 1.5, roar: 0.9, few: 0.5, // one stretch of crust each so many units; with which knot the horns rise; after so long the knots begin to break by themselves, one a breath; the silence, and the breaking off, in seconds; so much of the field is there at first, the rest comes off its back
+    step: 90, horns: 2, most: 75, hold: 14, after: 9, unheld: 40, hush: 1.5, // hold, after, unheld: no first breath before so many seconds, nor so soon after the first crust came off, but after so long in any case
+     roar: 0.9, few: 0.5, // one stretch of crust each so many units; with which knot the horns rise; after so long the knots begin to break by themselves, one a breath; the silence, and the breaking off, in seconds; so much of the field is there at first, the rest comes off its back
     lie: { D: 1750, off: 520, amp: 110, len: 520 } }, // the ship starts beside this place of the body, so far from its middle; the body lies in a wave so high and so long
 
   col: '#c3ccd6', green: '#7dffb0' };
@@ -980,6 +981,7 @@ function slNapPlace(e) { // the outline of every piece, and where the knots are
 const slOut = (e, i) => e.phase === 1 && i < 8 ? e.nap.out[i] : SLHULL[i]; // what is solid of a piece now
 const slSegAt = (e, g) => slOn(e.b[g.i], g.x, g.y + (g.i < 5 ? g.s : 0) * e.nap.w[g.i]);
 function slPeel(e, g, by) { // one stretch of crust comes away
+  if (e.nap.mined === undefined) e.nap.mined = e.nap.s;
   const N = e.nap, p = slSegAt(e, g), x = mod(p[0], WORLD_W), y = mod(p[1], WORLD_H), a = e.b[g.i].a + g.a, ca = Math.cos(a), sa = Math.sin(a), fell = by === 'fall'; g.amt = 0; N.gone++;
   if (!fell || N.gone % 2) ores.push({ x, y, vx: ca * (fell ? rnd(60, 190) : 120), vy: sa * (fell ? rnd(60, 190) : 120), age: 0, life: P.oreLife * 1.4, value: REEF.value, color: '#40f2d9', pulled: by === 'skim' || by === 'blast', crust: 1, ph: rnd(0, 6.283) });
   if (foeOnScreen({ x, y }, -60)) { burst(x, y, 6, 330, '#40f2d9', 0.45); for (let i = 0; i < 3; i++) particles.push({ x, y, vx: ship.vx * (fell ? 0 : 0.3) + ca * rnd(40, 200) + rnd(-80, 80), vy: ship.vy * (fell ? 0 : 0.3) + sa * rnd(40, 200) + rnd(-80, 80), age: 0, life: rnd(0.4, 0.8), color: '#40f2d9', size: rnd(5, 11), spin: rnd(-9, 9) }); }
@@ -1031,7 +1033,8 @@ function slNap(e, dt, alive) { // the clock of phase 1
   let q = null, qd = 1e9; for (const b of e.b) { const d = foeDist({ x: b.cx, y: b.cy }, ship); if (d < qd) { qd = d; q = b; } } // q: the piece nearest to the ship, where its sounds come from
   if (N.groan > 0 && (N.groan -= dt) <= 0) { sfx('slSteel', q.cx, q.cy, { v: 0.6 + 0.12 * n }); if (n === 3) N.tremble = 0.9; }
   if (N.m === 'sleep') { if ((N.heart -= dt) <= 0) { N.heart = SLEEP.nap.heart[Math.min(n, 3)]; slCry('slHeart', q.cx, q.cy, 0.55 + 0.12 * n, 0.4, { fast: 0.15 * n }); }
-    const every = S.every[Math.min(n, 3)], was = N.u; N.u += dt / every; if (was < 0 && N.u >= 0 || N.u >= 1) { if (N.u >= 1) { N.u -= 1; N.breaths++; } N.hit = 0; sfx('slBreathIn', q.cx, q.cy, { v: 0.6 + 0.12 * n }); if (N.s > S.most) { const k = N.k.filter(o => !o.cut)[0]; if (k) slKnotHit(e, k, 1e6, 'time', 0); } }
+    const every = S.every[Math.min(n, 3)], was = N.u, held = !N.breaths && N.u < 0 && !n && N.s < S.unheld && (N.s < S.hold || N.mined === undefined || N.s - N.mined < S.after); if (!held) N.u += dt / every; // the first breath is held back: the reef lies still until it has been mined for a while, or a knot is gone
+    if (was < 0 && N.u >= 0 || N.u >= 1) { if (N.u >= 1) { N.u -= 1; N.breaths++; } N.hit = 0; sfx('slBreathIn', q.cx, q.cy, { v: 0.6 + 0.12 * n }); if (N.s > S.most) { const k = N.k.filter(o => !o.cut)[0]; if (k) slKnotHit(e, k, 1e6, 'time', 0); } }
     if (was < B[0] && N.u >= B[0]) logEvent({ k: 'breath', n: N.breaths, d: Math.round(Math.min(N.near, 9999)) }); if (was < B[2] && N.u >= B[2]) sfx('slBreathOut', q.cx, q.cy, { v: 0.55 + 0.12 * n });
     N.amp += (S.swell[Math.min(n, 3)] - N.amp) * Math.min(1, dt * 2); for (let i = 0; i < 8; i++) N.w[i] = i < 5 ? N.amp * slBreath(N.u - i * 0.014) : 0; N.lit = N.u < 0 ? 0 : slEase(N.u, 0, B[0]) * (1 - slEase(N.u, B[2], B[3]));
     for (const k of N.k) { if (k.flash > 0) k.flash -= dt; if (k.wait > 0) k.wait -= dt; k.hot = Math.max(0, k.hot - dt * 4); if (k.cut) continue; const u = N.u - k.n * 0.014; k.wide = N.w[k.n] > N.amp * S.loosen; k.left = k.wide ? Math.max(0, (B[3] - (B[3] - B[2]) * S.loosen - u) * every) : 0;

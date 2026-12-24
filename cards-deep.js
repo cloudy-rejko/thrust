@@ -164,12 +164,12 @@ function faultOpen(ox, oy, ca, sa) { // after the shot itself
   for (let i = 0; i < 34; i++) { const s = i % 2 ? 1 : -1, d = rnd(60, LANCE_LEN), o = s * (LANCE_W + rnd(0, cv('fault'))); particles.push({ x: mod(ox + ca * d - sa * o, WORLD_W), y: mod(oy + sa * d + ca * o, WORLD_H), vx: -sa * s * rnd(30, 160), vy: ca * s * rnd(30, 160), age: 0, life: rnd(0.4, 0.9), color: i % 3 ? '#ffaae1' : '#fff1fa', size: rnd(3, 8), spin: rnd(-9, 9) }); }
   if (n) { sfx('fault'); showHint('fault'); } logEvent({ k: 'fault', n });
 }
-// Second Swing: where the charge of a Sledge ends, by itself or on something solid, its front strikes once more. The same shot, so one part of a boss for all of it. Never with Long Haul.
+// Second Swing: where the charge of a Sledge ends, by itself or on something solid, its front strikes once more, all round the ship: what stood beside the wall, and what the ship would fly into. The same shot, so one part of a boss for all of it. Never with Long Haul.
 let swings = []; // waiting for the next step: a charge can end inside the loop over the rocks
 function swingLater(s) { if (up('swing') && s) swings.push({ shot: s, t: 0.06 }); }
 function swingStep(dt) {
   if (!swings.length) return; if (game.state === 'dead') { swings = []; return; } const q = swings[0]; if ((q.t -= dt) > 0) return; swings.shift(); const ca = Math.cos(ship.a), sa = Math.sin(ship.a), R = cv('swing'); sfx('swing');
-  const [n, kills] = shotWith(q.shot, () => shockFront(ca, sa, R)); fronts.push({ x: ship.x, y: ship.y, a: ship.a, age: 0, life: 0.55, id: stepCount, k: R / SLEDGE.reach }); game.shake = Math.max(game.shake || 0, 0.4); logEvent({ k: 'swing', kills: n + kills });
+  const [n, kills] = shotWith(q.shot, () => shockFront(ca, sa, roundAt(ship.x, ship.y, R))); fronts.push({ x: ship.x, y: ship.y, a: ship.a, age: 0, life: 0.55, id: stepCount, round: R }); game.shake = Math.max(game.shake || 0, 0.4); logEvent({ k: 'swing', kills: n + kills });
 }
 const armToButton = t => { const i = ship.rack.findIndex(s => s.type === t); if (i < 0 || t === 'lance') return; const [s] = ship.rack.splice(i, 1); if (ship.alt2.n > 0) ship.rack.unshift(ship.alt2); ship.alt2 = s; slotFlash(1); }; // a card for a weapon puts it on the second button, or it would wait on the rack unseen
 

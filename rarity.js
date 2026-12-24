@@ -24,11 +24,11 @@ const between = (common, legend) => s => s > 0 ? common + (legend - common) * cl
 // Pierce carries on more. (Adding them up and bending the sum, as before, left a late card 1 to 3 per cent.)
 // On top comes the hand as a whole: every beam card past the first few makes the beam a little stronger, a better rarity more. So the laser of the first two acts
 // is what it was, and with a full hand it melts what it touches. free: the strength (1 for a common card, 1.7 for a legendary) that adds nothing yet. Focus II counts, as the second Focus did; the other steps do not, they bring something else.
-const HAND = { ids: ['focus', 'focus+', 'hot', 'cap', 'over', 'pierce', 'wide', 'smoul', 'rubble', 'close', 'headway'], free: 4, step: 0.027, most: 0.35 };
+const HAND = { ids: ['focus', 'focus+', 'hot', 'cap', 'over', 'pierce', 'wide', 'smoul', 'rubble', 'close', 'headway'], free: 3, step: 0.07, most: 0.9 }; // was free 4, step 0.027, most 0.35: with the owner's hand of the evening of 24 December that was 11 %, and the laser broke one rock in ten late in the run. Now 36 % with that hand, and up to 90 % with every beam card in a good rarity
 const beamHand = () => 1 + clamp((HAND.ids.reduce((n, id) => n + up(id), 0) - HAND.free) * HAND.step, 0, HAND.most);
 const beamPower = od => cv('focus') * (up('focus+') ? FOCUS2 : 1) * cv('hot') * cv('cap') * (1 + cv('over') * (od || 0)) * beamHand();
 const best = g => Math.max(...g);
-const hotPause = () => shieldDelay() * [1, 0.7, 0.45, 0.2][up('hot') ? best(ranksOf('hot')) : 0]; // Hot Lens: how long the shield waits after the laser stops
+const hotPause = () => Math.min(shieldDelay(), 0.5); // Hot Lens: how long the shield waits after the laser stops. Half a second at any rarity: it was the whole wait after a hit (and 0.7, 0.45, 0.2 of it), and the owner would not take the card
 const overTime = () => [1.2, 0.9, 0.7, 0.55][up('over') ? best(ranksOf('over')) : 0];               // Overdrive: seconds of cutting to full strength
 const overKeep = () => [0.6, 0.65, 0.7, 0.75][up('over') ? best(ranksOf('over')) : 0];             // and what is left of it on a new target
 const CARD = {
@@ -37,14 +37,14 @@ const CARD = {
   ends: (s, g) => s > 0 ? [700, 850, 1000, 1300][best(g)] : 0, // how far a Lance reaches out of the tail
   fault: (s, g) => s > 0 ? [90, 110, 130, 160][best(g)] : 0, // how far beside the line of a Lance rocks go soft. See FAULT in cards-deep.js
   choke: (s, g) => s > 0 ? [1000, 1100, 1200, 1400][best(g)] : 0, // how far the pellets of a Scatter reach. See CHOKE in cards-deep.js
-  swing: (s, g) => s > 0 ? [260, 310, 360, 420][best(g)] : 0, // how deep the second front of a Sledge is
+  swing: (s, g) => s > 0 ? [260, 300, 340, 380][best(g)] : 0, // how far the last strike of a Sledge reaches, all round
   thunder: (s, g) => s > 0 ? [1200, 1070, 950, 850][best(g)] : 0, // the speed at which the ring goes out. See THUNDER in cards-deep.js
   fuse: (s, g) => s > 0 ? [1.1, 1.4, 1.7, 2.2][best(g)] : 0, // seconds a Blast shell may fly
   pinball: (s, g) => s > 0 ? [2, 2.5, 3, 4][best(g)] : 0, // seconds after a bounce. See PIN in cards-deep.js
   ring: (s, g) => s > 0 ? [14, 17, 20, 24][best(g)] : 0, // pellets round the rest of the circle. See RINGS in arms-new.js for what else a better one gives
   hand: (s, g) => s > 0 ? [60, 95, 130, 180][best(g)] : 0, // degrees by which a Backdraft turns the flight to the nose at most. See HANDB in arms-new.js for what else a better one gives
   slow: (s, g) => s > 0 ? [1.5, 1.8, 2.1, 2.6][best(g)] : 0, // seconds the flame of a Backdraft stays on the engine. See BURN in arms-new.js for what else a better one gives
-  haul: (s, g) => s > 0 ? [0.8, 0.9, 1.0, 1.2][best(g)] : 0, // seconds a Sledge's charge lasts, at full speed. See HAUL in arms-new.js for what else a better one gives
+  haul: (s, g) => s > 0 ? [1.1, 1.2, 1.35, 1.5][best(g)] : 0, // seconds a Sledge's charge lasts, at full speed. See HAUL in arms-new.js for what else a better one gives
   forge: (s, g) => s > 0 ? [60, 50, 40, 30][best(g)] : 0, // rocks one Blast has to break for a Lance shot, pieces and both beats counted. The brakes are in FORGE in arms-new.js
   smith: (s, g) => s > 0 ? [18, 15, 12, 9][best(g)] : 0, // large or medium rocks the ship has to break itself for a shot. The same brakes
   parting: (s, g) => s > 0 ? [1, 2, 3, 99][best(g)] : 0, // how often a wave a last shot goes off twice. In gold there is no limit: see lastAll in arms-new.js
@@ -59,7 +59,7 @@ const CARD = {
   shock: between(140, 210),            // how far the ring reaches
   dividend: s => Math.round(8 / (s || 1)), // enemies rammed for one Blast
   focus: (s, g) => g.reduce((p, q) => p * [1.10, 1.11, 1.12, 1.13][q], 1), // these four go into beamPower: the beam, times this
-  hot: s => s > 0 ? 1.15 : 1,          // the same at any rarity, see hotPause
+  hot: (s, g) => s > 0 ? [1.15, 1.2, 1.25, 1.32][best(g)] : 1, // a better one burns hotter, now that the wait is the same half second for all: see hotPause
   over: s => s > 0 ? 0.2 : 0,          // on top at full build-up, the same at any rarity, see overTime
   cap: s => s > 0 ? 1.7 : 1,           // with charge in the bank, the same at any rarity, which makes the charge last longer: capTime. How it sinks as the bank runs down: bankShare in index.html
   pierce: between(0.35, 0.6),          // the share of the beam that goes on
@@ -173,7 +173,7 @@ const FIGURES = { // the sentences are in lang-en.js, card.ID.figures. A list is
   ring: (n, o) => [fig('ring.figures', { n: o(() => cv('ring')), reach: ringReach(withCard.s >= RARITY[3].k ? 3 : 0) }), withCard.s >= RARITY[RINGS.steady].k && fig('ring.figures.steady')],
   hand: (n, o) => [fig('hand.figures', { turn: o(() => cv('hand'), '\u00b0'), push: BACK.push }), withCard.s >= RARITY[HANDB.free].k && fig('hand.figures.free', { t: dec(HANDB.t) + SEC() })],
   slow: (n, o) => [fig('slow.figures', { t: o(() => cv('slow'), SEC(), 1) }), withCard.s >= RARITY[BURN.wide].k && fig('slow.figures.wide')],
-  haul: (n, o) => [fig('haul.figures', { long: o(haulLong), was: Math.round(sledgeLong() / 10) * 10, v: SLEDGE.speed, near: HAUL.near }), withCard.s >= RARITY[2].k && fig('haul.figures.turn', { turn: o(() => haulRate() * 180 / Math.PI, '\u00b0') })],
+  haul: (n, o) => [fig('haul.figures', { long: o(haulLong), was: Math.round(sledgeLong() / 10) * 10, v: SLEDGE.speed }), withCard.s >= RARITY[2].k && fig('haul.figures.turn', { turn: o(() => haulRate() * 180 / Math.PI, '\u00b0') })],
   forge: (n, o) => fig('forge.figures', { n: o(() => cv('forge')), most: FORGE.most }),
   smith: (n, o) => fig('smith.figures', { n: o(() => cv('smith')), most: FORGE.most }),
   parting: (n, o) => withCard.s >= RARITY[LASTS.always].k ? fig('parting.figures.gold', { t: dec(LASTS.wait) + SEC() }) : fig('parting.figures', { t: dec(LASTS.wait) + SEC(), n: withCard('parting', withCard.g, () => cv('parting')) }),
@@ -219,7 +219,7 @@ const FIGURES = { // the sentences are in lang-en.js, card.ID.figures. A list is
   choke: (n, o) => fig('choke.figures', { r: o(() => cv('choke')), was: CHOKE.was, n: withCard('choke', withCard.g, chokeRocks) }),
   ends: (n, o) => fig('ends.figures', { r: o(() => cv('ends')) }),
   fault: (n, o) => fig('fault.figures', { w: o(() => cv('fault')), t: o(() => FAULT.t[best(ranksOf('fault'))], SEC()), near: SOFT.reach, v: SOFT.speed }),
-  swing: (n, o) => fig('swing.figures', { r: o(() => cv('swing')), was: SLEDGE.reach }),
+  swing: (n, o) => fig('swing.figures', { r: o(() => cv('swing')) }),
   pinball: (n, o) => fig('pinball.figures', { t: o(() => cv('pinball'), SEC(), 1), k: withCard('pinball', withCard.g, () => PIN.k[best(ranksOf('pinball'))]) }),
   // the steps
   'keel+a': () => fig('keel+a.figures'), 'keel+b': () => fig('keel+b.figures', { n: GLIDE }), 'shave+': () => fig('shave+.figures', { push: KICK.push, most: KICK.most }),

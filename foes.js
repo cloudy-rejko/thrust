@@ -626,7 +626,7 @@ FOES.bollard = { no: 12, col: '#9fd0ff', rgb: '150,205,255', dot: 6, arrow: fals
 // and runs. Its three seams break one at a time: at most one for each time round. The rocks stay rocks: they can be cut, rammed and mined.
 const CAIRN = { r: 38, reach: 900, pull: 250, full: 12, gather: 8, strip: 6, clench: 1.15, near: 700, fling: 420, bare: 4, seam: 550, more: 0.03, ram: 450, open: 50 * Math.PI / 180, turn: 0.32 };
 const rockShare = r => r.size === 3 ? 1 : r.size === 2 ? 0.5 : 0.25; // in large rocks
-const cairnSeams = () => game.wave >= 30 ? 7 : 6; // each is one time round: gather, strip, throw, run
+const cairnSeams = () => 5; // each is one time round: gather, strip, throw, run. Five for both Cairns: six and seven dragged
 const cairnSeam = () => CAIRN.seam * bossHull(20, CAIRN.more);
 function spawnCairn() {
   const p = spawnAway(1500), e = { id: ++enemyId, kind: 'cairn', x: p[0], y: p[1], vx: 0, vy: 0, a: rnd(0, 6.283), r: CAIRN.r, hp: 1e9, vents: Array.from({ length: cairnSeams() }, (v, i, n = cairnSeams()) => ({ a: i / n * 6.2832, hp: cairnSeam(), dead: false, flash: 0 })), phase: 'gather', t: 5, immune: false, heap: [], rad: 60, hitFlash: 0, block: 0, hum: 0 };
@@ -774,7 +774,7 @@ FOES.cairn = { no: 13, col: '#ffa04a', rgb: '255,150,70', dot: 8, arrow: true, b
 // It is a miniboss: one at a time, seldom, with a hull that takes a while. Two arms come off with every quarter of it. Below half it
 // takes turns between the beam that follows and a burst of three quick hops with a beam that sweeps across, always the way it showed.
 // hp grows by "more" a wave from wave "from" on, up to "most" times. hold: how long the line stands still, solid, before it burns.
-const SCRAM = { guest: 0.216, hp: 5000, more: 0.035, hop: 440, dash: 0.24, coil: 0.38, aim: 1.5, hold: 0.45, burn: 2.0, cool: 1.2, reach: 720, slew: 0.95, track: 0.5, cost: 13, tick: 0.35, ram: 300, ramHit: 420, ramMost: 840, pellet: 0.4, chain: 3, quick: 0.2, off: 0.62, sweep: 0.62, segs: 6, seg: 17.5, taper: 0.83, root: [0.42, 1.05, 1.75, 2.5] };
+const SCRAM = { guest: 0.216, hp: 5000, more: 0.035, hop: 440, dash: 0.24, coil: 0.38, aim: 1.5, hold: 0.45, burn: 2.0, cool: 1.2, reach: 720, slew: 0.95, track: 0.5, cost: 13, tick: 0.35, ram: 300, ramHit: 170, ramMost: 340, gun: 1.6, pellet: 0.4, chain: 3, quick: 0.2, off: 0.62, sweep: 0.62, segs: 6, seg: 17.5, taper: 0.83, root: [0.42, 1.05, 1.75, 2.5] };
 const SCRAM_ARM = [0, 1, 2, 3, 4, 5].reduce((l, k) => l + SCRAM.seg * 1.35 * Math.pow(SCRAM.taper, k), 14); // how far an arm reaches, straight
 const SCRAM_LOSE = [[3, 6], [7, 2], [1, 5]]; // which arms go at three quarters, half and a quarter of the hull. The front pair, which frames the beam, stays to the end
 const scramRoot = i => (i < 4 ? 1 : -1) * SCRAM.root[i % 4]; // where each of the eight arms hangs on the body
@@ -786,6 +786,7 @@ function spawnScrambler(guest) { // guest: it drops in on another wave. A fifth 
 }
 function scramHurt(e, dmg, by) { // returns true if that was the end of it
   if (by === 'scatter') dmg *= SCRAM.pellet; // a whole Scatter at close range would be the end of it
+  if (by === 'gun') dmg *= SCRAM.gun; // a firefight, not a knocking game: the laser bites deeper (gun), a ram takes two fifths of what it took (ramHit, ramMost: they were 420 and 840)
   dmg = shotShare(e, dmg, by); if (!(dmg > 0)) return false; // no pickup weapon takes more than a quarter of it in one shot: see SHOT
   e.hp -= dmg; if (by === 'gun') e.warm = 0.1; else e.hitFlash = 0.12;
   if (e.hp <= 0.001) { killEnemy(e, by); return true; }

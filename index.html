@@ -51,6 +51,11 @@
   #menu .pickrow { display: flex; justify-content: space-between; width: 100%; margin-top: 10px; padding: 8px 12px; }
   #menu .big { display: block; width: 100%; margin-top: 12px; padding: 12px; font-size: 16px; }
   #menu .go { background: #6b4a1c; border-color: #ffb454; color: #fff1d8; margin-top: 22px; }
+  #menu .snd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; color: #8fa3b8; font-size: 13px; }
+  #menu .snd .two { display: flex; flex-wrap: wrap; gap: 8px; }
+  #sndLost { position: fixed; top: calc(104px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); padding: 12px 20px; font-size: 16px; background: #6b4a1c; border-color: #ffb454; color: #fff1d8; display: none; z-index: 3; }
+  #menu .snd b { color: #cfd8e3; font-weight: 600; }
+  #mSndText { display: none; width: 100%; height: 110px; margin-top: 8px; box-sizing: border-box; font: 11px/1.4 monospace; background: #0b0e13; color: #cfd8e3; border: 1px solid #364355; }
   #menu .help { margin-top: 18px; color: #8fa3b8; font-size: 13px; line-height: 1.6; }
   #menu label.chk { display: flex; gap: 10px; align-items: center; margin-top: 16px; color: #b9c6d6; }
   #menu label.chk input { width: 20px; height: 20px; }
@@ -65,6 +70,7 @@
 <button id="pause"></button>
 <button id="fs" data-tr="button.full"></button>
 <div id="tip"></div>
+<button id="sndLost" data-tr="sound.lost"></button>
 <div id="menu">
   <h1 data-tr="menu.title"></h1>
   <div id="mWave"></div>
@@ -74,6 +80,8 @@
   <label class="chk"><input type="checkbox" id="mDev"><span data-tr="menu.dev"></span></label>
   <button class="big go" id="mResume" data-tr="menu.resume"></button>
   <button class="big" id="mRestart" data-tr="menu.restart"></button>
+  <div class="snd"><span><span data-tr="menu.snd"></span> <b id="mSndV"></b></span><span class="two"><button id="mSndNew" data-tr="menu.snd.new"></button><button id="mSndCopy" data-tr="menu.snd.copy"></button></span></div>
+  <textarea id="mSndText" readonly></textarea>
   <div class="help" id="mHelp"></div>
 </div>
 <div id="panel" class="closed">
@@ -112,6 +120,7 @@ window.addEventListener('load', () => { try { if (window.__thrust) sessionStorag
 <script src="ship-x.js"></script>
 <script src="ship-y.js"></script>
 <script src="ship-z.js"></script>
+<script src="sound-box.js"></script>
 <script src="sound.js"></script>
 <script src="sounds-x.js"></script>
 <script src="sounds-y.js"></script>
@@ -400,8 +409,9 @@ const GAIN = { shield: 40, hull: 30, life: 1, blast: 2 }; // what a pickup that 
 function rollDrop(w) { let tot = 0; for (const k in w) tot += w[k]; let r = Math.random() * tot; for (const k in w) { r -= w[k]; if (r <= 0) return k; } return 'shield'; }
 // A pickup is an event: about four a minute. The chance that the last small piece of a rock holds one grows with the time since the last such
 // drop, so that a slow miner in act 1 is not starved and a fast one in act 4 does not swim in them. Against a boss they come sooner. The figures below are weights.
-const rockDrops = () => { const t = simTime - (game.dropAt || 0), hit = Math.random() < Math.min(0.25, (waveNow().boss ? 0.002 : 0.0006) * t * t); if (hit) game.dropAt = simTime; return hit; };
-const DROPS = { rock: { shield: 36, hull: 22, blast: 14, lance: 7, scatter: 6, backdraft: 6, sledge: 5, life: 1.5 }, magpie: { shield: 30, hull: 20, blast: 14, lance: 8, scatter: 7, backdraft: 7, sledge: 6, life: 3 }, courier: { blast: 16, lance: 11, scatter: 11, backdraft: 10, sledge: 9, shield: 16, hull: 18, life: 3 } };
+const DROP_SOON = [1.5, 1.2, 1, 1], ARMS_MORE = [1.6, 1.3, 1, 1]; // by act: in the first two acts drops come sooner and more of them are weapons. The owner's long run of 24 December had 0.5 weapons a minute in act 1 against 1.3 to 1.7 later
+const rockDrops = () => { const t = simTime - (game.dropAt || 0), hit = Math.random() < Math.min(0.25, (waveNow().boss ? 0.002 : 0.0006 * DROP_SOON[actIdx()]) * t * t); if (hit) game.dropAt = simTime; return hit; };
+const DROPS = { rock: { shield: 36, hull: 22, blast: 14, lance: 7, scatter: 6, backdraft: 6, sledge: 5, life: 0.4 }, magpie: { shield: 30, hull: 20, blast: 14, lance: 8, scatter: 7, backdraft: 7, sledge: 6, life: 0.75 }, courier: { blast: 16, lance: 11, scatter: 11, backdraft: 10, sledge: 9, shield: 16, hull: 18, life: 0.75 } }; // life: a quarter of what it was. The owner picked up eleven extra ships in one run; about three is wanted, and the Dredger leaves one of them
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) {
     if (game.title) { if (!e.repeat) { setBot('off'); startRun(); } e.preventDefault(); return; }
@@ -501,8 +511,8 @@ function newChunk() { chunk = { t0: stepCount + 1, bits: [], a: [], x: [], y: []
 const STATS = {}; // running counts of every kind of event, for the bot's batch runs and for quick checks
 // ---------- sound ----------
 const SOUND = window.THRUST_SOUND;
-for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(ev, () => SOUND.unlock(), true); // browsers only start audio after a touch or a key, and Safari on the iPad only counts the finger lifting, not landing
-addEventListener('keydown', e => { SOUND.unlock(); if (e.code === 'KeyM' && !e.repeat) SOUND.setMuted(!SOUND.muted); }, true);
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(ev, e => SOUND.unlock(e), true); // browsers only start audio after a touch or a key, and Safari on the iPad only counts the finger lifting, not landing
+addEventListener('keydown', e => { SOUND.unlock(e); if (e.code === 'KeyM' && !e.repeat) SOUND.setMuted(!SOUND.muted); }, true);
 // A sound at a place in the world: panned by where it is on screen, quieter with distance. No place given = at the ship.
 function sfx(name, x, y, o) {
   if (paused || document.hidden || game.title || SHOW) return; // also keeps fast bot runs, tests and the start screen silent
@@ -681,7 +691,7 @@ function syncMenu() {
     box.innerHTML = '<b>' + esc(T.name ? tr('msg.wave', { wave: waveLabel(), name: T.name }) : waveLabel()) + '</b><span>' + esc(T.line || tr('menu.collect', { n: game.quota })) + '</span>' + T.more.concat(tips).map(s => '<i>' + esc(s) + '</i>').join('');
   }
   document.getElementById('mHelp').innerHTML = trGaps(touchUI ? tr('menu.help.touch') : tr('menu.help.keys') + (langsOffered().length > 1 ? '  ' + tr('menu.help.lang') : '') + (DEV ? '  ' + tr('menu.help.dev') : '')) + (DEV ? '<br>' + SOUND.health() : ''); // how the sound is doing, for whoever has the workshop tools on
-  document.getElementById('mLangV').textContent = LANG.name;
+  document.getElementById('mLangV').textContent = LANG.name; document.getElementById('mSndV').textContent = tr('menu.snd.' + SOUND.status); document.getElementById('mSndCopy').textContent = tr('menu.snd.copy'); document.getElementById('mSndText').style.display = '';
   THRUST_MUSIC.rest(paused && !autoPaused && !BENCH_N ? P.music / 100 : 0, P.volume / 100); // the piece for the pause menu, see music-kit.js
 }
 for (const [id, k] of [['mVol', 'volume'], ['mMus', 'music']]) document.getElementById(id).addEventListener('input', e => {
@@ -692,6 +702,16 @@ onLang(() => { // what was put together in the language before
   if (game.banner) game.banner();
   if (game.pick) for (const c of game.pick.cards) Object.assign(c, { name: UP_BY_ID[c.id].name, text: UP_BY_ID[c.id].text }, game.pick.chosen < 0 ? { figures: upNumbers(c.id, c.q) } : {});
   pageButtons(); syncMenu();
+});
+// "Restart sound": everything from nothing, inside this very click, which is what Safari asks for. Then the menu's own music again, and the line says how it went.
+document.getElementById('mSndNew').addEventListener('click', e => { const b = e.target; b.blur(); if (b.disabled) return; b.disabled = true; SOUND.renew('button').then(() => {}, () => {}).then(() => { b.disabled = false; syncMenu(); }); });
+SOUND.onLost = on => { document.getElementById('sndLost').style.display = on ? 'block' : 'none'; }; // any touch does it, this one too: see touched() in sound.js
+document.getElementById('sndLost').addEventListener('click', e => e.target.blur());
+// The report of the sound's black box (sound-box.js), as text for whoever looks for a fault. It goes to the clipboard and nowhere else; where a page may not write there it is shown, to be copied by hand.
+document.getElementById('mSndCopy').addEventListener('click', e => {
+  const b = e.target, text = SOUND.text(), box = document.getElementById('mSndText'); b.blur();
+  const byHand = () => { box.value = text; box.style.display = 'block'; box.focus(); box.select(); box.setSelectionRange(0, text.length); let ok = false; try { ok = document.execCommand('copy'); } catch (x) {} if (ok) box.style.display = ''; b.textContent = tr(ok ? 'menu.snd.copied' : 'menu.snd.byhand'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => { b.textContent = tr('menu.snd.copied'); }, byHand); else byHand();
 });
 document.getElementById('mResume').addEventListener('click', e => { setPaused(false); e.target.blur(); });
 document.getElementById('mRestart').addEventListener('click', e => { setBot('off'); startRun(); logEvent({ k: 'restart' }); setPaused(false); e.target.blur(); });
@@ -811,7 +831,7 @@ const WAVE_TYPES = {
   open:    { quota: 0.75 },
   thicket: { rocks: 1.4, rich: 0.5, quota: 1 },
   heist:   { rocks: 1.0, rich: 0.65, quota: 0.8 },
-  swarm:   { rocks: 0.45, hounds: true, swarm: 1.3 },
+  swarm:   { rocks: 0.45, hounds: true, swarm: 1.08 }, // 28 Hounds at wave 6 (34 took the owner 54 s)
   nest:    { rocks: 0.9, quota: 0.8 },
   gate:    { rocks: 0.85, quota: 0.8 },
   powder:  { rocks: 1.0, volatile: 0.33, quota: 0.65 },
@@ -826,14 +846,20 @@ sleepNames(WAVE_TYPES.sleeper); // the last wave is called something else until 
 const WAVE_ORDER = [
   'open', 'open', 'thicket', 'heist', 'powder', 'swarm', 'nest', 'stream', 'gate', 'kiln',
   'hush', 'carom', 'limpets', 'burnline', 'labscram', 'convoy', 'labpost', 'leaders', 'sink', 'cairn',
-  'labpike', 'reef', 'labstill', 'heist2', 'lode', 'labthread', 'hushpowder', 'firethicket', 'caromnest', 'dredger',
-  'powderthicket', 'swarmstream', 'hushstill', 'pikefire', 'outrider', 'limpreef', 'cairnpowder', 'postnest', 'swarm2', 'sleeper'];
+  'labpike', 'reef', 'labstill', 'heist2', 'outrider', 'labthread', 'hushpowder', 'firethicket', 'caromnest', 'dredger',
+  'powderthicket', 'swarmstream', 'hushstill', 'pikefire', 'lode', 'limpreef', 'cairnpowder', 'postnest', 'swarm2', 'sleeper'];
 // The ore a wave asks for: how long an ore wave of that act should last, times the ore a second a ship with the cards of that wave brings in,
 // times the wave type's own figure (quota), which says how rich it is against the average. Measured on the owner's two won runs: see
 // design/reviews/wave-lengths.md. PACE stops growing at wave 45, when a run flown on has every card.
-const QUOTA_LEN = [58, 70, 72, 88], PACE = { first: 3, more: 0.7, last: 45 };
+const QUOTA_LEN = /[?&]quota=old\b/.test(location.search) ? [58, 70, 72, 88] : [41, 49, 50, 62], // 30 % under the first figures (58, 70, 72, 88): the owner found the quotas too high. ?quota=old: the first figures, to finish a run begun with them
+      PACE = { first: 3, more: 0.7, last: 45 };
 const orePace = w => PACE.first + PACE.more * clamp(w, 2, PACE.last); // the first wave asks as much as the second: it has less in it that disturbs
-const quotaFor = (w, T) => QUOTA_LEN[clamp(Math.floor((w - 1) / ACT_LEN), 0, 3)] * orePace(w) * (T.quota || 1) * P.quotaLen / 100;
+// The campaign's ore waves, one by one: set from the owner's two runs of 24 December (design/reviews/wave-lengths.md, 'Level by level'), so that
+// each takes about 40 to 50 seconds at their pace and none drags. A wave that is not here (the lab, a run flown on after the win) goes by the rule.
+const QUOTA_AT = { 1: 150, 2: 150, 3: 220, 4: 190, 5: 245, 7: 260, 8: 475, 9: 295, 11: 355, 12: 430, 13: 570, 14: 555, 17: 1045, 19: 790, 21: 860, 22: 1080, 23: 1720, 24: 1355,
+  26: 1015, 27: 865, 28: 1670, 29: 1385, 31: 1705, 33: 905, 34: 1600, 35: 1650, 36: 1380, 38: 1860 };
+const QUOTA_OLD = /[?&]quota=old\b/.test(location.search);
+const quotaFor = (w, T) => (!LAB && !QUOTA_OLD && QUOTA_AT[w] ? QUOTA_AT[w] : QUOTA_LEN[clamp(Math.floor((w - 1) / ACT_LEN), 0, 3)] * orePace(w) * (T.quota || 1)) * P.quotaLen / 100;
 const ACTS = 4, ACT_LEN = 10; // their titles: act.1 to act.4 in lang-en.js
 const FINAL_WAVE = WAVE_ORDER.length; // the run is won here, and may then carry on for score
 const WAVE_BAG = [...new Set(WAVE_ORDER)].filter(t => !WAVE_TYPES[t].boss); // after that: every type without a boss, shuffled,
@@ -894,6 +920,10 @@ function carry(o, dt) { // rocks, ore, pickups and Hounds ride the stream
   const fl = flowAt(o.x, o.y); if (fl.s <= 0) return;
   const k = (1 - Math.exp(-dt / STREAM.settle)) * fl.s; o.vx += (fl.u - o.vx) * k; o.vy += (fl.v - o.vy) * k;
 }
+// After a Slipstream the current is gone, but what rode it has no drag and would drift on at its speed, all one way, for waves.
+// For a few seconds (game.ebb) whatever is faster than rocks usually drift is eased back down.
+function ebbRock(r, dt) { const lim = 30 + Math.min(6 * game.wave, 120); if (!r.ebb) { if (Math.hypot(r.vx, r.vy) <= lim) return; r.ebb = 1; } // only what was riding, and that all the way: towards a drift of its own, each rock another way, so the field does not go on sliding one way, only slower
+  const a = r.id * 2.399963, m = lim * (0.3 + 0.7 * (r.id * 0.618034 % 1)), k = 1 - Math.exp(-dt / 1.2); r.vx += (Math.cos(a) * m - r.vx) * k; r.vy += (Math.sin(a) * m - r.vy) * k; }
 // ---- Powder Field: a volatile rock bursts a moment after it breaks, and sets off the others it reaches ----
 const BURST = { wait: 0.4, r: 140, rock: 120, foe: 120, ship: 30 };
 let bursts = [], puffs = [];
@@ -944,7 +974,7 @@ function spawnWave(extra) {
   // leftover rocks stay; the new wave tops the field up to its size
   const left = fieldSize(), T = waveNow(), want = fieldWant(), sp = 30 + Math.min(6 * game.wave, 120);
   let count = extra || Math.max(3, Math.round(want - left));
-  if (!extra) { bursts = []; puffs = []; game.stream = T.stream ? { phase: rnd(0, 6.283), dir: Math.random() < 0.5 ? -1 : 1 } : null; game.w = {}; for (let i = rocks.length - 1; i >= 0; i--) if (rocks[i].lode || rocks[i].snag) dropRock(i); if (T.snags) for (let i = 0; i < FLOWS.snags; i++) { const x = mod(ship.x + 700 + (i + rnd(-0.15, 0.15)) * (WORLD_W - 1000) / FLOWS.snags, WORLD_W); newSnag(x, (i % 3 - 1) * 0.5); } if (T.field) count = T.field(count, want); if (T.riches) streamField(T.riches); } // game.w: whatever this wave type keeps for itself
+  if (!extra) { bursts = []; puffs = []; const flowed = !!game.stream; game.stream = T.stream ? { phase: rnd(0, 6.283), dir: Math.random() < 0.5 ? -1 : 1 } : null; game.ebb = flowed && !game.stream ? 6 : 0; game.w = {}; for (let i = rocks.length - 1; i >= 0; i--) if (rocks[i].lode || rocks[i].snag) dropRock(i); if (T.snags) for (let i = 0; i < FLOWS.snags; i++) { const x = mod(ship.x + 700 + (i + rnd(-0.15, 0.15)) * (WORLD_W - 1000) / FLOWS.snags, WORLD_W); newSnag(x, (i % 3 - 1) * 0.5); } if (T.field) count = T.field(count, want); if (T.riches) streamField(T.riches); } // game.w: whatever this wave type keeps for itself
   const rich = () => ['gold', 'rust', 'crystal'][Math.floor(Math.random() * 3)];
   const place = inBand => { let x, y, near, tries = 0;
     do { x = rnd(0, WORLD_W); y = inBand ? mod(streamY(x) + rnd(-0.8, 0.8) * STREAM.half, WORLD_H) : rnd(0, WORLD_H); const d = Math.hypot(wrapDelta(x - ship.x, WORLD_W), wrapDelta(y - ship.y, WORLD_H)); near = d < 700 || (extra && (d < 1250 || !isNear({ x, y }))); } // what drifts in later starts out of sight, but not on the far side of the world
@@ -1014,11 +1044,12 @@ function startRun(attract) {
   game.run = { rocks: 0, kills: 0, t: 0, bestMult: 1 }; game.bestAtStart = game.best; game.newBest = false;
   rocks = []; shots = []; pickups = []; blasts = []; particles = []; ores = []; enemies = []; bolts = []; implosions = []; director.packN = 0; ship.grace = 0;
   game.dropAt = simTime; game.chainN = 0; game.chainT = 0; game.mult = 1; ship.charge = 100;
-  const late = START > 1 && !attract, dealt = late ? dealCards(START - 1) : null; // fitted before the shield is filled
+  const late = START > 1 && !attract, asked = late && /[?&]cards=/.test(location.search), dealt = !late ? null : asked ? ['asked'] : dealCards(START - 1); // fitted before the shield is filled. ?start=11&cards=keel,spear:rare: these cards, not dealt ones, to go on with a run that was broken off
   ship.x = WORLD_W / 2; ship.y = WORLD_H / 2; ship.vx = ship.vy = 0; ship.a = -Math.PI / 2;
   ship.shield = shieldMax(); ship.hull = 100; ship.ammo = 1; ship.flash = ship.shieldFlash = 0;
   ship.alt = { type: 'lance', n: LAB && !attract ? 0 : 2 }; ship.alt2 = { type: 'lance', n: 0 }; ship.rack = []; game.rackGone = game.rackT = game.slotT = undefined; cycleQueued = false; ship.altWait = ship.altWait2 = 0; gearReset(); ship.od = 0; ship.dry = false; lances = [];
   if (LAB && !attract) { for (const id of LAB_KIT) fitCard(id, 0); labFit(); ship.shield = shieldMax(); } // about what a pilot has fitted by wave 12
+  if (asked) { labFit(); ship.shield = shieldMax(); }
   WAKE.reset(); game.wave = LAB && !attract ? LAB_FROM - 1 : late ? START - 1 : 0; game.score = 0; game.deaths = 0; game.lives = 3; game.over = false; trail.length = 0;
   if (late) logEvent({ k: 'startat', wave: START, cards: dealt });
   nextWave();
@@ -2151,7 +2182,7 @@ function step(dt) {
     const v0 = Math.hypot(ship.vx, ship.vy); ship.vx += sa * lat * k; ship.vy -= ca * lat * k; const g = gripKeep(v0, ship.vx, ship.vy); ship.vx *= g; ship.vy *= g; // Keel: Rails, Broadside II
   }
   hingeStep(dt);
-  const f = Math.exp(-dt / P.dragTau * dragEase(flying ? level : ship.sledge > 0 ? 1 : 0, ship.vx, ship.vy)); // Keel: Glide, Broadside II
+  const f = Math.exp(-dt / P.dragTau * dragEase(flying ? level : ship.sledge > 0 ? 1 : 0, ship.vx, ship.vy) * sledgeDrag()); // Keel: Glide, Broadside II, the charge of a Sledge
   if (game.stream && !game.title) { const fl = flowAt(mod(ship.x, WORLD_W), mod(ship.y, WORLD_H)), u = fl.u * fl.s, v = fl.v * fl.s; ship.vx = u + (ship.vx - u) * f; ship.vy = v + (ship.vy - v) * f; } // in the stream, drag settles the ship to the stream's speed
   else { ship.vx *= f; ship.vy *= f; }
   if (waveNow().pull && !game.title) { const g = waveNow().pull(ship.x, ship.y); ship.vx += g.u * dt; ship.vy += g.v * dt; } // the Sink
@@ -2180,9 +2211,9 @@ function step(dt) {
     s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= 0.985; s.vy *= 0.985;
   }
   for (let i = blasts.length - 1; i >= 0; i--) { if (!blasts[i].frozen) blasts[i].age += dt; if (blasts[i].age >= blasts[i].life) blasts.splice(i, 1); }
-  stepImplosions(dt);
+  stepImplosions(dt); if (game.ebb > 0) game.ebb -= dt;
   for (const r of rocks) {
-    if (r.snag) snagRock(r, dt); else if (game.stream) carry(r, dt);
+    if (r.snag) snagRock(r, dt); else if (game.stream) carry(r, dt); else if (game.ebb > 0) ebbRock(r, dt);
     r.x = mod(r.x + r.vx * dt, WORLD_W); r.y = mod(r.y + r.vy * dt, WORLD_H); r.a += r.spin * dt; r.phase += r.tumble * dt; spinStep(r, dt);
     if (r.hit > 0) r.hit -= dt;
     if (r.burn > 0) r.burn -= dt;
@@ -2756,6 +2787,7 @@ function draw() {
   for (const j of jets) guarded('jet', ctx, () => drawJet(ctx, j, nx(j.x), ny(j.y)));
   if (burning && alive) guarded('burn', ctx, () => drawBurn(ctx, nx(ship.x - Math.cos(ship.a) * 22), ny(ship.y - Math.sin(ship.a) * 22))); // Slow Burn: the flame that stays on the engine
   if (furrows.length) guarded('furrows', ctx, () => drawFurrows(ctx, nx, ny));
+  if (ship.sledge > 0 && alive) guarded('wall', ctx, () => drawWall(ctx, Math.atan2(ship.vy, ship.vx), Math.min(1, ship.sledge / 0.15) * clamp((sledgeTime() - ship.sledge) / 0.1, 0, 1)));
   for (const q of fronts) guarded('front', ctx, () => drawFront(ctx, q, nx(q.x), ny(q.y)));
   for (const q of arcs) guarded('arc', ctx, () => drawArc(ctx, q, nx(q.x), ny(q.y)));
   for (const q of cuts) guarded('cut', ctx, () => drawCut(ctx, q, nx(q.x), ny(q.y)));
@@ -2881,11 +2913,11 @@ function draw() {
     // path preview: where the ship will be if the controls stay as they are now
     game.knocked = null; if (P.predict > 0 && Math.hypot(ship.vx, ship.vy) > 60) {
       const ca = Math.cos(ship.a), sa = Math.sin(ship.a), L = ship.level, n = Math.round(P.predict * STEPS_PER_SECOND);
-      const f = Math.exp(-STEP / P.dragTau), eased = up('keel+b') || up('broad+'), fade = (vx, vy, i) => eased ? Math.exp(-STEP / P.dragTau * dragEase(ship.sledge > i * STEP ? 1 : L, vx, vy)) : f, k = 1 - Math.exp(-gripNow() * L * STEP);
+      const f = Math.exp(-STEP / P.dragTau), eased = up('keel+b') || up('broad+') || ship.sledge > 0, fade = (vx, vy, i) => eased ? Math.exp(-STEP / P.dragTau * dragEase(ship.sledge > i * STEP ? 1 : L, vx, vy) * (ship.sledge > i * STEP ? SLEDGE.drag : 1)) : f, k = 1 - Math.exp(-gripNow() * L * STEP);
       const pull = waveNow().pull, balls = enemies.some(e => e.kind === 'drum' || e.kind === 'bollard') ? enemies : null; const still = enemies.some(e => e.kind === 'stiller'), drag3 = limpetDrag(), ride = up('under') ? implosions.filter(m => m.t > 0) : null;
       const walk = (vx, vy, dot, end, own) => { // own: the course the ship is on. The other one is what a Backdraft with Handbrake would make of it
         let x = ship.x, y = ship.y, knocked = null, flip = up('brake') && L > 0 ? Object.assign({}, GEAR.flip) : null, bend = GEAR.hinge > 0 ? GEAR.hinge : 0, room = bend ? hingeLeft() : 0;
-        const haul = own && ship.haul && ship.sledge > 0, m = haul ? Math.max(n, Math.ceil(ship.sledge / STEP) + 10) : n; // Long Haul: to the end of the charge
+        const haul = own && ship.haul && ship.sledge > 0, m = own && ship.sledge > 0 ? Math.max(n, Math.ceil(ship.sledge / STEP) + 10) : n; // the charge of a Sledge: to its end
         ctx.fillStyle = dot;
         for (let i = 1; i <= m; i++) {
           if (L > 0 && !(ship.sledge > i * STEP)) {
