@@ -28,7 +28,7 @@
       return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
                  mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
     }
-    uniform float uHeat; uniform float uTemp; uniform vec3 uHot; uniform float uGlow; uniform vec2 uEmis; uniform float uFlash;
+    uniform float uHeat; uniform float uTemp; uniform vec3 uHot; uniform float uGlow; uniform vec2 uEmis; uniform float uFlash; uniform float uSeam; // uSeam: above 0 white seams (a soft piece), below 0 dark cracks (about to break)
     const vec3 KEY = vec3(-0.680, -0.640, 0.360) / 1.0006;
     const vec3 FILL = vec3(0.757, 0.595, 0.270);
     const vec3 HALF = vec3(-0.412, -0.388, 0.825);
@@ -92,9 +92,43 @@
       c += hot * spot * 0.7 + vec3(1.0, 0.5, 0.15) * g * uTemp * 0.4;
       // a rock close to breaking keeps a faint glow in its seams and edges
       c += vec3(1.0, 0.40, 0.10) * uHeat * (0.03 + 0.24 * edge * edge + 0.3 * g);
+      if (uDetail > 0.0 && uSeam != 0.0) {
+        vec3 w3 = vP + 0.22 * vec3(vn(vP * 4.0), vn(vP * 4.0 + 9.0), vn(vP * 4.0 + 21.0));
+        float q = min(abs(vn(w3 * 2.3 + 5.0) - 0.5), abs(vn(w3 * 3.7 + 31.0) - 0.5) * 1.5);
+        if (uSeam > 0.0) c += vec3(1.0, 0.98, 0.93) * uSeam * (1.25 * smoothstep(0.05, 0.012, q) + 0.32 * smoothstep(0.17, 0.0, q));
+        else { float k = -uSeam, wd = 0.015 + 0.075 * k, crack = smoothstep(wd, wd * 0.45, q); c = mix(c * (1.0 - 0.25 * k), vec3(0.004), crack) + alb * 0.5 * key * (smoothstep(wd * 2.0, wd * 1.2, q) - smoothstep(wd * 1.2, wd * 0.8, q)); } // a pale lip along each crack gives it depth
+      }
       c = mix(c, vC * 0.25, step(1.0, vG) * 0.75) + vC * vC * lit * 1.9; // a lamp is dark when off, bright when on (squared, so its colour stays deep instead of washing out)
       c = mix(c, vec3(1.0, 0.96, 0.9), uFlash);
       gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    }`;
+  // Skins that were painted beforehand (sleeper-body.js): the map holds the slope of the surface (r, g), its height (b) and its tone (a). Cheaper than the models' look: the grain is in the map, and five
+  // looks toward the light do. A program of its own, because one more branch in the shared one makes every rock dearer.
+  const SKIN = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    varying vec3 vC; varying float vG; varying vec3 vP;
+    uniform sampler2D uTex; uniform vec4 uTexXf; uniform vec2 uTexZ; uniform mat3 uRotF; uniform vec2 uEmis; uniform float uFlash;
+    const vec3 KEY = vec3(-0.680, -0.640, 0.360) / 1.0006;
+    const vec3 FILL = vec3(0.757, 0.595, 0.270);
+    const vec3 HALF = vec3(-0.412, -0.388, 0.825);
+    void show(vec3 c) { gl_FragColor = vec4(pow(clamp(mix(c, vec3(1.0, 0.96, 0.9), uFlash), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0); }
+    void main() {
+      vec4 t = texture2D(uTex, (vP.xy - uTexXf.xy) * uTexXf.zw);
+      if (vG > 1.0) { show(vC * 0.07 + vC * vC * (vG > 2.0 ? (vG - 2.0) * uEmis.y : (vG - 1.0) * uEmis.x) * 1.9); return; }
+      vec3 m = vec3(t.xy * 2.0 - 1.0, 0.0); m.z = sqrt(max(0.04, 1.0 - dot(m.xy, m.xy)));
+      vec3 n = normalize(uRotF * m), L = vec3(dot(uRotF[0], KEY), dot(uRotF[1], KEY), dot(uRotF[2], KEY)), alb = vC * t.a * 1.7;
+      float z = t.z * uTexZ.y, sh = 0.0;
+      for (int i = 1; i <= 5; i++) { float f = float(i), s = 0.05 + 0.05 * f * f; sh = max(sh, smoothstep(0.03, 0.12, texture2D(uTex, (vP.xy + L.xy * s - uTexXf.xy) * uTexXf.zw).z * uTexZ.y - z - L.z * s) * (1.0 - 0.08 * f)); }
+      float on = 1.0 - 0.9 * sh, metal = clamp(vG + (t.a - 0.6) * 1.1, 0.05, 1.0), key = max(0.0, dot(n, KEY)) * on, fill = max(0.0, dot(n, FILL)), edge = 1.0 - max(0.0, n.z);
+      vec3 r = reflect(vec3(0.0, 0.0, -1.0), n); float sun = max(0.0, dot(r, KEY));
+      vec3 env = vec3(1.0, 0.94, 0.84) * sun * sun * sun * 0.6 * on + vec3(0.10, 0.17, 0.30) * max(0.0, dot(r, FILL)) * 0.8 + vec3(0.02, 0.03, 0.05);
+      vec3 dif = alb * (0.04 + vec3(2.0, 1.88, 1.7) * key + vec3(0.09, 0.14, 0.26) * fill * (0.4 + 0.6 * fill));
+      float sp = pow(max(0.0, dot(n, HALF)), mix(9.0, 48.0, metal)) * mix(0.05, 0.9, metal) * on;
+      show(dif * (1.0 - 0.4 * metal) + (sp + env * metal * 0.8) * mix(vec3(1.0), alb * 3.0, 0.7) * smoothstep(0.05, 0.5, t.a) + edge * edge * edge * 0.16 * (0.35 + 0.65 * key) * vec3(0.5, 0.62, 0.8));
     }`;
 
   function create(canvas) {
@@ -108,19 +142,20 @@
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
       return s;
     }
-    let prog;
-    try {
-      prog = gl.createProgram();
-      gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
-      gl.linkProgram(prog);
+    const NAMES = { model: 'uModel', tex: 'uTex', texXf: 'uTexXf', texZ: 'uTexZ', rotF: 'uRotF', rot: 'uRot', center: 'uCenter', scale: 'uScale', depth: 'uDepth', heat: 'uHeat', temp: 'uTemp', hot: 'uHot', glow: 'uGlow', emis: 'uEmis', flash: 'uFlash', seam: 'uSeam', detail: 'uDetail', px: 'uPx', tint: 'uTint' };
+    function program(fs) {
+      const prog = gl.createProgram(); gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs)); ['aPos', 'aNor', 'aCol', 'aGloss'].forEach((n, i) => gl.bindAttribLocation(prog, i, n)); gl.linkProgram(prog); // the same places in both programs
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    } catch (e) { console.warn('rock renderer unavailable', e); return null; }
-    const A = name => gl.getAttribLocation(prog, name), U = name => gl.getUniformLocation(prog, name);
-    const loc = { pos: A('aPos'), nor: A('aNor'), col: A('aCol'), gloss: A('aGloss'),
-      model: U('uModel'), tex: U('uTex'), texXf: U('uTexXf'), texZ: U('uTexZ'), rotF: U('uRotF'), rot: U('uRot'), center: U('uCenter'), scale: U('uScale'), depth: U('uDepth'), heat: U('uHeat'), temp: U('uTemp'), hot: U('uHot'), glow: U('uGlow'), emis: U('uEmis'), flash: U('uFlash'), detail: U('uDetail'), px: U('uPx'), tint: U('uTint') };
+      const loc = { pos: 0, nor: 1, col: 2, gloss: 3 };
+      for (const k in NAMES) loc[k] = gl.getUniformLocation(prog, NAMES[k]); // what a program does not use has no place, and setting it does nothing
+      return { prog, loc };
+    }
+    let shared, skin, loc;
+    try { shared = program(FS); skin = program(SKIN); loc = shared.loc; } catch (e) { console.warn('rock renderer unavailable', e); return null; }
     const meshes = [];
-    let view = null, slice = 0, mslice = 0, bound = -1, mode = 0, white = null;
+    let view = null, slice = 0, mslice = 0, partSlice = 0, bound = -1, mode = 0, white = null;
     const m9 = new Float32Array(9);
+    const use = p => { gl.useProgram(p.prog); loc = p.loc; bound = mode = -1; };
 
     return {
       // rock: what THRUST_ROCK3D.build returns. Returns a mesh id.
@@ -139,22 +174,28 @@
         let tex = null, xf = [0, 0, 1, 1], tz = [-1000, 0];
         if (rock.tex) { // a model's top-down shading map
           tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rock.tex.size, rock.tex.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rock.tex.data);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rock.tex.w || rock.tex.size, rock.tex.h || rock.tex.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rock.tex.data);
           gl.generateMipmap(gl.TEXTURE_2D);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
           xf = rock.tex.xf; tz = rock.tex.z;
         }
-        meshes.push({ vbo, ibo, count: idx.length, meanR: rock.meanR, glow: rock.glow, front: rock.flip > 0 ? gl.CCW : gl.CW, tex, xf, tz });
+        meshes.push({ vbo, ibo, count: idx.length, meanR: rock.meanR, glow: rock.glow, front: rock.flip > 0 ? gl.CCW : gl.CW, tex, xf, tz, baked: rock.baked ? 1 : 0 });
         return meshes.length - 1;
       },
+      // for a skin that is damaged while it is in use (sleeper-body.js). points: all its points as addMesh lays them out, ten numbers each. x, y, w, h, data: a piece of its map
+      repaint(id, points, x, y, w, h, data) {
+        const m = meshes[id]; gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, points); bound = -1;
+        gl.bindTexture(gl.TEXTURE_2D, m.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data); gl.generateMipmap(gl.TEXTURE_2D);
+      },
+      again() { loc = null; slice = 160; }, // somebody else has drawn with this context (rockkit.js): the next call sets everything anew, and slabs still lie over the rocks
       meanRadius(id) { return meshes[id].meanR; },
       // w, h: canvas size in device pixels. cx, cy: world point at the screen centre. s: device pixels per world unit.
       begin(w, h, cx, cy, s) {
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         gl.viewport(0, 0, w, h);
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.useProgram(prog); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
+        use(shared); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
         view = { kx: 2 * s / w, ky: 2 * s / h, cx, cy, s }; slice = 0; mslice = 0; bound = -1; mode = 0;
         gl.uniform2f(loc.emis, 0, 0); gl.uniform1f(loc.flash, 0); gl.uniform1f(loc.detail, 1); gl.uniform1f(loc.tint, 1);
         gl.uniform1f(loc.model, 0); gl.uniform1i(loc.tex, 0); gl.activeTexture(gl.TEXTURE0);
@@ -163,9 +204,9 @@
       },
       // x, y: world position. radius: the rock's average radius in world units. axis: unit vector. angle: radians.
       // temp: laser heat 0..1. hotx, hoty: screen direction from the rock's centre to where the beam lands.
-      draw(id, x, y, radius, axis, angle, heat, temp, hotx, hoty, tint) {
+      draw(id, x, y, radius, axis, angle, heat, temp, hotx, hoty, tint, seam) {
         const m = meshes[id];
-        if (mode !== 0) { mode = 0; gl.enable(gl.CULL_FACE); gl.uniform2f(loc.emis, 0, 0); gl.uniform1f(loc.flash, 0); gl.uniform1f(loc.detail, 1); gl.uniform1f(loc.model, 0); }
+        if (loc !== shared.loc) use(shared); if (mode !== 0) { mode = 0; gl.enable(gl.CULL_FACE); gl.uniform2f(loc.emis, 0, 0); gl.uniform1f(loc.flash, 0); gl.uniform1f(loc.detail, 1); gl.uniform1f(loc.model, 0); }
         if (bound !== id) {
           gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo);
           gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 40, 0);
@@ -185,7 +226,7 @@
         gl.uniform2f(loc.center, (x - view.cx) * view.kx, -(y - view.cy) * view.ky);
         gl.uniform2f(loc.scale, k * view.kx, -k * view.ky); // screen y points down, clip y points up
         gl.uniform1f(loc.depth, 0.9 - 1.4 * ((slice++ % 200) / 200)); // each rock gets its own depth slice; models sit in front
-        gl.uniform1f(loc.heat, heat); gl.uniform1f(loc.temp, temp); gl.uniform1f(loc.px, k * view.s); gl.uniform1f(loc.tint, tint || 1);
+        gl.uniform1f(loc.heat, heat); gl.uniform1f(loc.temp, temp); gl.uniform1f(loc.px, k * view.s); gl.uniform1f(loc.tint, tint || 1); gl.uniform1f(loc.seam, seam || 0);
         const hl = Math.hypot(hotx, hoty, 0.45) || 1; gl.uniform3f(loc.hot, hotx / hl, hoty / hl, 0.45 / hl);
         gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
       },
@@ -206,9 +247,34 @@
         m9[6] = t * ax * az + s * ay; m9[7] = t * ay * az - s * ax; m9[8] = t * az * az + c;
         this._model(id, x, y, scale, emA, emB, flash);
       },
-      _model(id, x, y, scale, emA, emB, flash) {
+      // A machine made of several moving parts. nextModel() once, then drawPart for each: they share one depth slice, so
+      // a part that lies higher (z, in model units) covers a lower one whatever the order. pitch lifts the nose, roll as above.
+      nextModel() { partSlice = mslice++; },
+      drawPart(id, x, y, z, scale, yaw, pitch, roll, emA, emB, flash) {
+        const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+        m9[0] = c * cp; m9[1] = s * cp; m9[2] = sp;
+        m9[3] = -s * cr - sr * c * sp; m9[4] = c * cr - sr * s * sp; m9[5] = sr * cp;
+        m9[6] = s * sr - cr * c * sp;  m9[7] = -c * sr - cr * s * sp; m9[8] = cr * cp;
+        this._model(id, x, y, scale, emA, emB, flash, partSlice, z);
+      },
+      // A piece of rock that belongs to a machine: the look of a rock, but in the depth slice of the last nextModel(), so that it lies over the parts it covers. It only ever turns
+      // about the upright axis (yaw). Its heights count like those of a model (30 to a unit), so the mesh brings normals with z times 30 / scale. seam: below 0 dark cracks, as in draw. For the reef that grows on the Sleeper.
+      drawShell(id, x, y, z, scale, yaw, tint, seam) {
+        const m = meshes[id], c = Math.cos(yaw), s = Math.sin(yaw), k = scale / m.meanR;
+        if (loc !== shared.loc) use(shared); if (mode !== 2) { mode = 2; gl.disable(gl.CULL_FACE); gl.uniform2f(loc.emis, 0, 0); gl.uniform1f(loc.flash, 0); gl.uniform1f(loc.detail, 0.6); gl.uniform1f(loc.model, 0); gl.uniform1f(loc.heat, 0); gl.uniform1f(loc.temp, 0); gl.uniform3f(loc.hot, 0, 0, 1); }
+        if (bound !== id) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo);
+          gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 40, 0); gl.vertexAttribPointer(loc.nor, 3, gl.FLOAT, false, 40, 12); gl.vertexAttribPointer(loc.col, 3, gl.FLOAT, false, 40, 24); gl.vertexAttribPointer(loc.gloss, 1, gl.FLOAT, false, 40, 36);
+          for (const q of [loc.pos, loc.nor, loc.col, loc.gloss]) gl.enableVertexAttribArray(q); gl.uniform1f(loc.glow, m.glow); bound = id;
+        }
+        m9[0] = c; m9[1] = s; m9[2] = 0; m9[3] = -s; m9[4] = c; m9[5] = 0; m9[6] = 0; m9[7] = 0; m9[8] = k / 30; gl.uniformMatrix3fv(loc.rot, false, m9);
+        gl.uniform2f(loc.center, (x - view.cx) * view.kx, -(y - view.cy) * view.ky); gl.uniform2f(loc.scale, k * view.kx, -k * view.ky);
+        gl.uniform1f(loc.depth, -0.55 - 0.4 * ((partSlice % 60) / 60) - (z || 0) / 30 * 0.004); gl.uniform1f(loc.px, k * view.s); gl.uniform1f(loc.tint, tint || 1); gl.uniform1f(loc.seam, seam || 0);
+        gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+      },
+      _model(id, x, y, scale, emA, emB, flash, at, z) {
         const m = meshes[id];
-        if (mode !== 1) { mode = 1; gl.disable(gl.CULL_FACE); gl.uniform1f(loc.detail, 0); gl.uniform1f(loc.model, 1); gl.uniform1f(loc.heat, 0); gl.uniform1f(loc.temp, 0); gl.uniform3f(loc.hot, 0, 0, 1); }
+        const p = m.baked ? skin : shared; if (loc !== p.loc) use(p); if (mode !== 1) { mode = 1; gl.disable(gl.CULL_FACE); gl.uniform1f(loc.detail, 0); gl.uniform1f(loc.model, 1); gl.uniform1f(loc.heat, 0); gl.uniform1f(loc.temp, 0); gl.uniform3f(loc.hot, 0, 0, 1); }
         if (bound !== id) {
           gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo);
           gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 40, 0);
@@ -223,7 +289,7 @@
         const k = scale / m.meanR;
         gl.uniform2f(loc.center, (x - view.cx) * view.kx, -(y - view.cy) * view.ky);
         gl.uniform2f(loc.scale, k * view.kx, -k * view.ky);
-        gl.uniform1f(loc.depth, -0.55 - 0.4 * ((mslice++ % 60) / 60));
+        gl.uniform1f(loc.depth, -0.55 - 0.4 * (((at === undefined ? mslice++ : at) % 60) / 60) - (z || 0) / 30 * 0.004);
         gl.uniform2f(loc.emis, emA, emB); gl.uniform1f(loc.flash, flash || 0); gl.uniform1f(loc.px, k * view.s);
         gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
       },

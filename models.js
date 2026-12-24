@@ -262,7 +262,7 @@
     return { ship: e('ship'), hound: e('hound'), sentry: e('sentry'),
       shield: gl.addMesh(cell()), hull: gl.addMesh(crate()), blast: gl.addMesh(charge()),
       burr: e('burr', { folded: false }), burrBead: e('burr', { folded: true }), magpie: e('magpie'),
-      lance: gl.addMesh(lancePick()), scatter: gl.addMesh(scatterPick()), kiln: e('kiln', { n: 3, R: 115 }), furnace: e('kiln', { n: 5, R: 150 }), anchor: e('anchor'), courier: e('courier') };
+      lance: gl.addMesh(lancePick()), scatter: gl.addMesh(scatterPick()), kiln: e('kiln', { n: 5, R: 115 }), furnace: e('kiln', { n: 5, R: 150 }), anchor: e('anchor'), courier: e('courier') };
   }
   window.THRUST_MODELS = { build, make, names: Object.keys(STD) };
 })();

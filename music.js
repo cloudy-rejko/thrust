@@ -4,14 +4,18 @@
 //   groove - drums and a muted guitar riff (ordinary play)
 //   heavy  - open power chords, busier kick, crash (enemies close, shield low)
 // The level only changes at the start of a bar, so it never lurches.
+// A wave may bring a score of its own: THRUST_MUSIC.score, a function that returns { mode, vol 0..1, rate } or null. The Sleeper does (slScore in sleeper.js):
+//   turn   - half as many beats: one huge chord a bar, a drum that beats like a heart, an anvil. It drags
+//   hunt   - a gallop on one low string, a drum under every note, faster the hotter it is. It runs
+// A new mode begins at once and on its first beat, and with vol 0 there is silence.
 //
 // THRUST_MUSIC.frame({ vol 0..1, intensity 0..1, quiet: bool })   call once per drawn frame
 'use strict';
 (function () {
   const BPM = 96, STEP = 60 / BPM / 4, E2 = 82.41;
   const hz = n => E2 * Math.pow(2, n / 12);
-  let ac = null, out, mix, noise, gtr, bass, pad, delay, timer = null;
-  let nextT = 0, step = 0, bar = 0, level = 0, want = 0, intensity = 0, vol = 0, phrase = null, lastRiff = -1, lastLead = -1;
+  let ac = null, gen = -1, out, mix, noise, gtr, bass, pad, delay, timer = null;
+  let nextT = 0, step = 0, bar = 0, level = 0, want = 0, intensity = 0, vol = 0, phrase = null, lastRiff = -1, lastLead = -1, mode = '', rate = 1;
 
   // Guitar riffs, one bar of sixteen steps each. A number is a short muted note that many semitones above E;
   // [n, len] is an open chord held for len steps; null is a rest.
@@ -25,6 +29,10 @@
     [[[0, 6], _, _, _, _, _, 0, 0, [0, 4], _, _, _, 0, 0, 3, 0], [[8, 6], _, _, _, _, _, 8, 8, [8, 4], _, _, _, 8, 8, 7, 8], [[10, 6], _, _, _, _, _, 10, 10, [10, 4], _, _, _, 10, 10, 8, 10], [[6, 4], _, _, _, 6, 6, [5, 4], _, _, _, [3, 2], _, 3, 0, 0, 0]],
     [[[0, 3], _, _, 0, 0, _, [3, 3], _, _, 0, 0, _, [5, 2], _, 0, 0], [[0, 3], _, _, 0, 0, _, [3, 3], _, _, 0, 0, _, [6, 2], _, 5, 3], [[8, 3], _, _, 8, 8, _, [7, 3], _, _, 7, 7, _, [5, 2], _, 5, 5], [[3, 4], _, _, _, [5, 4], _, _, _, [6, 2], _, 6, 6, [7, 2], _, 7, 7]],
   ];
+  const TURN = [
+    [[0, 7], _, _, _, _, _, _, _, [1, 4], _, _, _, [0, 3], _, _, _], [[0, 7], _, _, _, _, _, _, _, [6, 4], _, _, _, [5, 3], _, _, 0], [[-2, 6], _, _, _, _, _, 0, _, [1, 7], _, _, _, _, _, _, _], [[3, 4], _, _, _, [1, 4], _, _, _, [0, 5], _, _, _, _, 0, 1, 0]];
+  const HUNT = [
+    [0, _, 0, 0, 0, _, 0, 0, 0, _, 0, 0, 3, _, 1, _], [0, _, 0, 0, 0, _, 0, 0, 0, _, 0, 0, 6, _, 5, _], [0, _, 0, 0, 3, _, 3, 3, 1, _, 1, 1, 6, _, 5, 3], [[8, 2], _, 8, 8, [7, 2], _, 7, 7, [6, 2], _, 6, 6, [1, 3], _, _, 1]];
   // Lead lines for the calm level: [step in a four bar phrase, semitones above E3, length in steps]
   const LEADS = [
     [[0, 12, 7], [8, 15, 6], [16, 19, 10], [28, 17, 4], [32, 15, 8], [42, 12, 4], [48, 10, 14]],
@@ -34,7 +42,8 @@
   const PAD = [[0, 7, 15], [8, 12, 15], [10, 14, 17], [6, 10, 13]].map(c => c.map(n => hz(n + 12))); // one chord per bar: Em, C, D, Bb
 
   function setup(ctx, dest) {
-    ac = ctx;
+    if (gtr) for (const o of [...gtr.o, bass.o, bass.s, ...pad.os, pad.lfo]) try { o.stop(); } catch (e) {} // the last setup, whose mix is gone. The tune goes on where it was
+    ac = ctx; clearInterval(timer);
     out = ac.createGain(); out.gain.value = 0;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
     mix = ac.createGain(); mix.gain.value = 0.8; mix.connect(comp); comp.connect(out); out.connect(dest);
@@ -53,7 +62,7 @@
     { const lp = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain(), os = [];
       lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.8; g.gain.value = 0; lfo.frequency.value = 0.11; lg.gain.value = 180; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
       for (let i = 0; i < 6; i++) { const o = ac.createOscillator(), og = ac.createGain(); o.type = 'sawtooth'; o.detune.value = (i % 2 ? 9 : -9); og.gain.value = 0.16; o.connect(og); og.connect(lp); o.start(); os.push(o); }
-      lp.connect(g); g.connect(mix); pad = { os, g }; }
+      lp.connect(g); g.connect(mix); pad = { os, g, lfo }; }
     // an echo for the lead line
     delay = ac.createDelay(1.5); delay.delayTime.value = STEP * 6; const fb = ac.createGain(); fb.gain.value = 0.42; const dl = ac.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 1800;
     delay.connect(dl); dl.connect(fb); fb.connect(delay); dl.connect(mix);
@@ -101,7 +110,19 @@
   }
 
   function pick(list, last) { let i; do { i = Math.floor(Math.random() * list.length); } while (list.length > 1 && i === last); return i; }
+  function drum(t, v, f) { // the largest drum there is, and something the size of a gate struck with it
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(f * 1.9, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.07); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.45);
+    hit(t, 0.12, 420, 'lowpass', v * 1.1); hit(t, 0.02, 1500, 'bandpass', v * 0.4);
+  }
+  function anvil(t, v) { for (const [f, k] of [[196, 1], [311, 0.6], [523, 0.35]]) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(v * k, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5 * k + 0.12); o.connect(g); g.connect(mix); o.start(t); o.stop(t + 0.7); } hit(t, 0.05, 2300, 'bandpass', v * 1.2, 0.8); }
+  function own(s, t) { // a score that a wave has brought
+    const bb = bar % 4, hunt = mode === 'hunt', ev = (hunt ? HUNT : TURN)[bb][s]; if (s === 0) pad.g.gain.setTargetAtTime(0, t, 0.3);
+    if (ev !== null && ev !== undefined) { if (Array.isArray(ev)) guitar(t, ev[0], ev[1], true, hunt ? 0.55 : 0.62); else guitar(t, ev, 1, false, 0.55); }
+    if (!hunt) { if (s === 0) drum(t, 1.0, 58); if (s === 2) drum(t, 0.62, 49); if (s === 8) drum(t, 0.8, 58); if (s === 10) drum(t, 0.5, 49); if (s === 12) anvil(t, 0.34); if (bb === 3 && s > 11) drum(t, 0.35 + 0.1 * (s - 12), 76); if (s === 0 && bb === 0) hit(t, 1.8, 3800, 'highpass', 0.2); return; }
+    if (ev !== null && ev !== undefined) kick(t, s % 4 === 0 ? 1.0 : 0.72); if (s === 4 || s === 12) { snare(t, 0.85); hit(t, 0.1, 700, 'bandpass', 0.6); } if (s % 4 === 2) hit(t, 0.04, 6800, 'highpass', 0.1); if (s === 0 && bb % 2 === 0) hit(t, 1.0, 5000, 'highpass', 0.2); if (bb === 3 && s > 11) drum(t, 0.6, 70 + 9 * (s - 12));
+  }
   function schedule(s, t) {
+    if (mode) { own(s, t); phrase = null; return; }
     const b = bar % 4;
     if (s === 0) {
       level = want; // the level may change here and nowhere else
@@ -142,7 +163,7 @@
     if (vol <= 0.001) { nextT = Math.max(nextT, now + 0.05); return; } // switched off: schedule nothing
     while (nextT < now + 0.16) {
       try { schedule(step, nextT); } catch (e) { api.lastError = String(e.message); }
-      nextT += STEP; if (++step >= 16) { step = 0; bar++; }
+      nextT += STEP / rate; if (++step >= 16) { step = 0; bar++; }
     }
   }
 
@@ -152,13 +173,14 @@
     frame(s) {
       const S = window.THRUST_SOUND, c = S && S.context && S.context();
       if (!c) return;
-      if (!ac) setup(c, S.musicDest());
+      if (gen !== S.gen || ac !== c) { gen = S.gen; setup(c, S.musicDest()); } // the first time, and whenever the sound engine has built its mix anew
+      const w = api.score ? api.score() : null, m = w ? w.mode || '' : ''; if (m !== mode) { mode = m; step = bar = 0; nextT = Math.max(nextT, ac.currentTime + 0.03); } rate = w && w.rate || 1;
       vol = s.vol || 0; intensity += ((s.intensity || 0) - intensity) * 0.02;
       // some hysteresis, so the level does not flap between two phrases
       want = level === 0 ? (intensity > 0.3 ? (intensity > 0.75 ? 2 : 1) : 0) : level === 1 ? (intensity > 0.7 ? 2 : intensity < 0.18 ? 0 : 1) : (intensity < 0.5 ? (intensity < 0.18 ? 0 : 1) : 2);
-      out.gain.setTargetAtTime(vol * (s.quiet ? 0.35 : 1) * 0.5, ac.currentTime, 0.25);
+      const v = vol * (w ? w.vol : 1); if (w && v <= 0) vol = 0; S.to(out.gain, v * (s.quiet ? 0.35 : 1) * 0.5, ac.currentTime, w ? 0.07 : 0.25);
     },
-    get level() { return level; }, get bar() { return bar; },
+    score: null, get mode() { return mode; }, get level() { return level; }, get bar() { return bar; },
   };
   window.THRUST_MUSIC = api;
 })();

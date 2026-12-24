@@ -11,23 +11,92 @@
 // THRUST_SOUND.unlock()            call from a touch or key press (browsers only start audio after one)
 // THRUST_SOUND.play(name, opts)    a one-off sound. opts: v (loudness 0..1), pan (-1..1), plus per-sound values
 // THRUST_SOUND.frame(state)        once per drawn frame: engine and laser, which sound continuously
+//
+// Off and on: wanted() is the one place that says whether there should be sound, settle() the one place that acts on it. Whatever switches sound (a pause, a hidden page, the
+// volume at 0, the M key) only sets its own flag and calls settle(). What comes back from off is built anew, see restart(). guard() looks after it while it runs.
 'use strict';
 (function () {
-  let ac = null, master, comp, bus, loud, verb, verbOut, musicIn, white, brown, pink, grit, gritLoud, vol = 0.7, muted = false;
+  let ac = null, root = null, master, comp, bus, held, beast, musicHeld, loud, verb, verbOut, musicIn, white, brown, pink, grit, gritLoud, vol = 0.7, muted = false;
   // How many sounds are playing: counted from when each is due to stop, not from the browser telling us it ended.
   // Safari does not always tell, and the count then only ever grew until every new sound was refused.
-  const ends = []; function voiceOn(end) { ends.push(end); }
+  const ends = []; function voiceOn(end) { ends.push(end); if (cur && end > cur.end) cur.end = end; }
   function voiceCount() { const now = ac ? ac.currentTime : 0; let w = 0; for (let i = 0; i < ends.length; i++) if (ends[i] > now) ends[w++] = ends[i]; ends.length = w; return w; }
-  let hushed = false, eng = null, wasThrust = 0, engId = 'quiet', las = null, lastError = '', meter = null, wasFiring = false;
+
+  // ---- how much is sounding, and the ceiling ----
+  // Every one-off sound is a group: its nodes, weighed by what they cost to work out, its loudness and its end. WEIGHT is measured (tools/scenes/sound-cost.js), in hundredths of a
+  // percent of the time there is, on the owner's PC: a filter or an oscillator that moves costs many times one that stands still, so those are taken to move; body() in sleeper-voice.js says that its own do not.
+  const WEIGHT = { Gain: 1, BiquadFilter: 45, WaveShaper: 4, Oscillator: 25, BufferSource: 8, StereoPanner: 1, Delay: 4 };
+  const MOST = 5900, OWNMOST = 4600; // together, and what the Sleeper alone may take of it. The heaviest ordinary late waves (34 to 39) reach 4500 to 6000, and those never glitched on the owner's iPad
+  let cur = null, groups = [], endless = [], strain = 0, steady = [0, 0], detail = 1; const weighs = {}; // weighs: what each sound weighed the last time
+  const LOUD = new Set('blastIn blastOut boltHit lance scatter blastFire backdraft sledge ringShot forks handbrake haul shellForge gunsmith parting slowBurn thunder shieldBurst swing pinHit'.split(' ')); // what the player does and what hits the ship: always played, never taken away
+  function counted(ctx) { // each node a sound makes is counted where it is made, so that no sound has to say what it costs
+    if (ctx.thrustCounted) return; ctx.thrustCounted = true;
+    for (const k in WEIGHT) if (ctx['create' + k]) { const f = ctx['create' + k], w = WEIGHT[k], src = k === 'Oscillator' || k === 'BufferSource';
+      ctx['create' + k] = function () { const n = f.call(ctx); if (cur) { cur.w += w; cur.n++; if (src) cur.src.push(n); } return n; }; }
+  }
+  function loadNow() { // [all, the Sleeper's part, nodes]
+    const now = ac.currentTime; let a = steady[0], b = steady[0], n = steady[1], w = 0; for (const g of groups) if (g.end > now) { groups[w++] = g; if (!g.out) continue; a += g.w; n += g.n; if (g.own) b += g.w; } groups.length = w;
+    if (a > H.w) H.w = a; if (n > H.n) H.n = n; return [a, b, n];
+  }
+  function fade(g, now) { try { g.out.gain.setTargetAtTime(0, now, 0.003); } catch (e) {} for (const q of g.src) try { q.stop(now + 0.013); } catch (e) {} g.end = now + 0.013; g.out = null; H.cut++; } // out in 13 ms, too soft for a click, and gone before the Sleeper's next sound begins, see LEAD
+  // Makes room for a sound of this weight: the one that is heard least goes first, that is the quietest and the nearest to its end. keep: 0 anything, 1 important, 2 a warning, 3 LOUD.
+  function room(need, own, keep, but) { // but: not this one
+    const now = ac.currentTime, k = strain > 1 ? 0.5 : strain ? 0.7 : 1; let [all, mine] = loadNow(); if (!own && !mine) return true; // without the Sleeper nothing is different from before: there is the limit of 70 in play()
+    const fits = () => (!own || mine + need <= OWNMOST * k) && all + need <= MOST; if (fits()) return true;
+    const heard = g => g.v * Math.max(0.02, 1 - (now - g.t) / Math.max(0.05, g.end - g.t)) * [1, 2, 20, 99][g.keep], list = groups.filter(g => g.out && g !== but && g.keep < 3 && g.keep <= Math.max(1, keep)).sort((a, b) => heard(a) - heard(b));
+    for (const g of list) { if (!g.own && all + need <= MOST) continue; all -= g.w; if (g.own) mine -= g.w; fade(g, now); if (fits()) return true; }
+    return false;
+  }
+
+  // The music says twice a second what it weighs, in the same measure, and hears how many of its parts it may play: 2 all, 1 without the ornaments, 0 only what carries it. The sounds of the game come first.
+  // It is not in the sums above: the ceiling was found with the old track playing beside it.
+  let may = 2, mayT = 0; function music(w) { const now = ac.currentTime, all = loadNow()[0] + w, m = strain > 1 || all > MOST * 1.3 ? 0 : strain || all > MOST * 1.1 ? 1 : 2; if (w > H.mu) H.mu = w; if (m < may) { may = m; mayT = now; } else if (m > may && (now - mayT > 6 || now < mayT)) { may++; mayT = now; } if (may < 2) H.thin += 0.5; return may; }
+
+  // An order to a parameter, from whatever is asked again and again. An order that says nothing new is not given, but once a second it is, so that nothing can stay wrong.
+  function to(p, v, t, k) {
+    if (!(Math.abs(v) < 1e9)) { H.bad++; return; } const d = t - p.saidT; if (d >= 0 && d < 1 && Math.abs(v - p.said) <= Math.abs(v) * 0.004) return;
+    p.said = v; p.saidT = t; H.orders++; p.setTargetAtTime(v, t, k);
+  }
+
+  // ---- how it is doing, for the recording: see report() ----
+  const blank = () => ({ v: 0, n: 0, w: 0, drop: 0, cut: 0, bad: 0, orders: 0, starts: 0, late: 0, gap: 0, mu: 0, thin: 0, log: [] });
+  let H = blank(), T = blank(); // since the last report, and before it. v: voices, n: nodes, w: their weight, all at the peak; drop: sounds left out, cut: faded early; late, gap: seconds the sound clock fell behind, in all and at once; mu: what the music weighs, thin: seconds it played with fewer parts
+  function diary(what) { if (H.log.length < 24) H.log.push([+((Date.now() - t00) / 1000).toFixed(1), what]); } const t00 = Date.now();
+  let hushed = false, eng = null, ear = null, wind = null, wasThrust = 0, engId = 'quiet', las = null, lastError = '', meter = null, wasFiring = false;
   const lastAt = {}, built = {};
   try { engId = localStorage.getItem('thrust.sound.engine') || engId; } catch (e) {}
 
-  function init() {
-    if (ac) return true;
+  function init() { return ac ? true : open() && (build(), true); }
+  function open() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
     try { ac = new AC(); } catch (e) { ac = null; return false; }
-    master = ac.createGain(); master.gain.value = muted ? 0 : vol; master.connect(ac.destination);
+    counted(ac); const own = ac; try { ac.onstatechange = () => { if (own !== ac) return; diary('is ' + ac.state); if (live && ac.state !== 'running' && performance.now() - waked > 200) resume(); }; } catch (e) {} // stopped by something else than the game: a call, another app
+    ends.length = 0; groups = []; for (const k in lastAt) delete lastAt[k]; frameT = -9; clock = null; verb = null; steady = [0, 0]; // a new clock begins at 0
+    return true;
+  }
+  let raw = null, gen = 0, frameT = -9, frameKey = '';
+  function samples() { // noise and the echo of the big room, made once and used by every graph after
+    if (raw && raw.rate === ac.sampleRate) return raw; raw = { rate: ac.sampleRate };
+    const len = Math.floor(ac.sampleRate * 3.2), ir = raw.ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0;
+      for (let i = 0; i < len; i++) { const t = i / len; lp += ((Math.random() * 2 - 1) - lp) * (0.16 - 0.13 * t); d[i] = lp * 3 * Math.pow(1 - t, 2.4); } }
+    const n = ac.sampleRate * 3;
+    const white = raw.white = ac.createBuffer(1, n, ac.sampleRate), brown = raw.brown = ac.createBuffer(1, n, ac.sampleRate);
+    const wd = white.getChannelData(0), bd = brown.getChannelData(0); let acc = 0, pk = 0;
+    for (let i = 0; i < n; i++) { wd[i] = Math.random() * 2 - 1; acc = (acc + 0.07 * wd[i]) / 1.07; bd[i] = acc; pk = Math.max(pk, Math.abs(acc)); }
+    for (let i = 0; i < n; i++) bd[i] /= pk; // brown noise: most of its energy is at the bottom
+    const pink = raw.pink = ac.createBuffer(1, n, ac.sampleRate); // pink noise: even weight per octave, so it has a middle
+    { const pd = pink.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0, m = 0;
+      for (let i = 0; i < n; i++) { const w = wd[i]; b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; pd[i] = b0 + b1 + b2 + w * 0.1848; m = Math.max(m, Math.abs(pd[i])); }
+      for (let i = 0; i < n; i++) pd[i] /= m; }
+    return raw;
+  }
+  function build() { // the whole mix from nothing, in the context there is
+    gen++; ({ white, brown, pink } = samples()); endless = []; for (const k in built) delete built[k]; eng = null; wasThrust = 0; wasFiring = false; steady = [0, 0]; used = false;
+    master = ac.createGain(); master.gain.value = vol;
+    { const a = ac.createGain(), sh = ac.createWaveShaper(), b = ac.createGain(), c = new Float32Array(4097); a.gain.value = 0.5; b.gain.value = 2; // the ceiling: up to 0.9 it changes nothing at all, above that it bends instead of clipping
+      for (let i = 0; i < 4097; i++) { const x = (i / 2048 - 1) * 2, m = Math.abs(x); c[i] = (m <= 0.9 ? x : Math.sign(x) * (0.9 + 0.09 * Math.tanh((m - 0.9) / 0.09))) / 2; } sh.curve = c; master.connect(a); a.connect(sh); sh.connect(b); b.connect(ac.destination); root = b; }
     meter = ac.createAnalyser(); meter.fftSize = 2048; meter.smoothingTimeConstant = 0; master.connect(meter); // for tests: is anything coming out?
     comp = ac.createDynamicsCompressor();
     comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 3; comp.attack.value = 0.025; comp.release.value = 0.12; // slow enough to let a transient through
@@ -42,24 +111,13 @@
     const sub = ac.createBiquadFilter(); sub.type = 'highpass'; sub.frequency.value = 35; // nothing can play this; it only eats headroom
     drive.connect(sub); sub.connect(low); low.connect(mid); mid.connect(high); high.connect(comp);
     const pre = ac.createGain(); pre.gain.value = 0.42; pre.connect(drive); // headroom: an explosion should be several times louder than the engine
-    bus = ac.createGain(); bus.connect(pre);   // everything except the blast: the blast can hush this
+    held = ac.createGain(); held.connect(pre); bus = ac.createGain(); bus.connect(held);   // everything except the blast: the blast can hush this. held: turned down while the Sleeper wants silence, see addLoop
+    beast = ac.createGain(); { const l = ac.createDynamicsCompressor(); l.threshold.value = -9; l.knee.value = 6; l.ratio.value = 9; l.attack.value = 0.006; l.release.value = 0.16; const m = ac.createGain(); m.gain.value = 0.7; beast.connect(l); l.connect(m); m.connect(pre); } // the Sleeper (sleeper-voice.js) has a way of its own, with a limiter, so that however much of it sounds at once it leaves room for the rest
     loud = ac.createGain(); loud.gain.value = 0.8; loud.connect(pre); // the blast itself
     // a big dark room, so heavy sounds get a tail
-    const len = Math.floor(ac.sampleRate * 3.2), ir = ac.createBuffer(2, len, ac.sampleRate);
-    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0;
-      for (let i = 0; i < len; i++) { const t = i / len; lp += ((Math.random() * 2 - 1) - lp) * (0.16 - 0.13 * t); d[i] = lp * 3 * Math.pow(1 - t, 2.4); } }
-    verb = ac.createConvolver(); verb.buffer = ir;
+    if (verb) verb.disconnect(); else { verb = ac.createConvolver(); verb.buffer = raw.ir; }
     const vg = ac.createGain(); vg.gain.value = 0.3; verb.connect(vg); vg.connect(comp); verbOut = vg;
-    musicIn = ac.createGain(); musicIn.connect(master); // the music comes in here, so a Blast can hush it
-    const n = ac.sampleRate * 3;
-    white = ac.createBuffer(1, n, ac.sampleRate); brown = ac.createBuffer(1, n, ac.sampleRate);
-    const wd = white.getChannelData(0), bd = brown.getChannelData(0); let acc = 0, pk = 0;
-    for (let i = 0; i < n; i++) { wd[i] = Math.random() * 2 - 1; acc = (acc + 0.07 * wd[i]) / 1.07; bd[i] = acc; pk = Math.max(pk, Math.abs(acc)); }
-    for (let i = 0; i < n; i++) bd[i] /= pk; // brown noise: most of its energy is at the bottom
-    pink = ac.createBuffer(1, n, ac.sampleRate); // pink noise: even weight per octave, so it has a middle
-    { const pd = pink.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0, m = 0;
-      for (let i = 0; i < n; i++) { const w = wd[i]; b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; pd[i] = b0 + b1 + b2 + w * 0.1848; m = Math.max(m, Math.abs(pd[i])); }
-      for (let i = 0; i < n; i++) pd[i] /= m; }
+    musicHeld = ac.createGain(); musicHeld.connect(master); musicIn = ac.createGain(); musicIn.connect(musicHeld); // the music comes in here, so a Blast can hush it
     // grit: a hard distortion that low tones are also sent through, which gives them overtones a small speaker can play
     grit = ac.createGain(); grit.gain.value = 1;
     { const sh = ac.createWaveShaper(), c2 = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; c2[i] = Math.tanh(7 * x); }
@@ -76,15 +134,49 @@
       const og = ac.createGain(); og.gain.value = 0.5;
       gritLoud.connect(sh); sh.connect(hp); hp.connect(lp); lp.connect(og); og.connect(loud); }
     startLoops();
-    return true;
+  }
+
+  // ---- off and on ----
+  const wanted = () => !hushed && !muted && vol > 0, real = () => !ac.startRendering; // real: not an offline rendering, whose clock has nothing to do with the time of day
+  let live = false, used = false, silent = false, offT = 0, waked = 0, tries = 0, checked = 0, clock = null, moved = 0, dead = 0, deadAt = -1e9, badAt = -1e9, calm = 0; // silent: the player switched sound off, so nothing can be lost and it comes back in a new context
+  const touching = () => { try { return navigator.userActivation.isActive; } catch (e) { return false; } }; // Safari lets a NEW context sound only from a touch; one that has sounded before may go on without
+  const quietly = p => { if (p && p.catch) p.catch(() => {}); };
+  // Everything from nothing. fresh: in a new context too, for when the old one cannot be trusted; otherwise a new mix in the old one.
+  function restart(why, fresh) {
+    H.starts++; const ctx = ac, began = performance.now(), src = endless.concat(...groups.map(g => g.src)); if (fresh || H.bad) verb = null;
+    for (const q of src) try { q.stop(); } catch (e) {} try { root.disconnect(); } catch (e) {} groups = []; ends.length = 0;
+    if (fresh) { if (!open()) ac = ctx; else if (ac !== ctx) { ctx.onstatechange = null; try { quietly(ctx.close()); } catch (e) {} } }
+    build(); diary('restart: ' + why + (fresh ? ', new context, ' : ', ') + Math.round(performance.now() - began) + ' ms');
+  }
+  function resume() { waked = performance.now(); clock = null; moved = 0; tries++; used = true; try { quietly(ac.resume()); } catch (e) {} }
+  function settle(why) {
+    if (!ac) return; const w = wanted();
+    if (w === live) { if (w && ac.state !== 'running') { if (tries > 2 && performance.now() - waked > 1000 && touching()) restart('it would not wake', true); resume(); } return; }
+    live = w; diary((w ? 'on: ' : 'off: ') + why); clearTimeout(offT);
+    if (w) { if (used) try { restart('back from off', silent && touching()); } catch (e) { lastError = 'restart: ' + e.message; } silent = false; tries = 0; if (ac.state !== 'running' || real()) resume(); return; } // resume() even if it says that it runs: it may still be on its way to sleep
+    const sleep = () => { if (!live && ac.state === 'running') try { quietly(ac.suspend()); } catch (e) {} };
+    if (hushed) sleep(); else { if (ac.state === 'running') to(master.gain, 0, ac.currentTime, 0.03); offT = setTimeout(sleep, 250); } // a pause stops the clock at once, the volume at 0 after a short fade
+  }
+  // Four times a second while the game draws: does the clock run, is every number still a number? One bad value in a filter stays in it for good and silences all that comes through it.
+  const scope = new Float32Array(2048);
+  function guard() {
+    if (!live) { clock = null; return; } const now = performance.now(); if (now - checked < 250) return; checked = now;
+    if (ac.state !== 'running') { clock = null; if (now - waked > 700) resume(); return; } tries = 0; // refused outside a touch: the next touch tries again too, see unlock
+    if (real()) { const t = ac.currentTime, off = now / 1000 - t; if (!clock || now - clock.at > 1500) clock = { off, t, at: now };
+      const late = off - clock.off, still = t <= clock.t && now > clock.at, ran = moved; if (!still && now > clock.at) moved = now; if (ran && late > 0.03) { H.late += late; H.gap = Math.max(H.gap, late); if (late > 0.06) { strain = Math.min(2, strain + 1); calm = now; } } // the sound fell behind the time of day: the device could not keep up, and that is heard as a gap
+      clock = { off: late > 0.03 ? off : Math.min(off, clock.off), t, at: now };
+      if (moved && now - deadAt > 60000) dead = 0; // a device may take its time to open, wireless headphones above all, so it waits longer when nothing has moved yet, and twice as long after each attempt
+      if (still && now - (moved || waked) > (moved ? 700 : 2500) && now - deadAt > 3000 * 2 ** dead) { dead++; deadAt = now; restart('the clock stood still', true); resume(); return; } }
+    if (strain && now - calm > 15000) { strain--; calm = now; }
+    meter.getFloatTimeDomainData(scope); let s = 0; for (let i = 0; i < 2048; i += 3) s += scope[i]; if (!isFinite(s)) { H.bad++; restart('a bad value', now - badAt < 5000); badAt = now; resume(); }
   }
 
   function outlet(o) { // where a one-off sound goes: panned, into its bus, with some of it sent to the room
     const g = ac.createGain(); let node = g;
     if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan || 0)); g.connect(p); node = p; }
-    node.connect(o.loud ? loud : bus);
+    node.connect(o.loud ? loud : o.beast ? beast : bus);
     if (o.room) { const s = ac.createGain(); s.gain.value = o.room; node.connect(s); s.connect(verb); }
-    return g;
+    if (cur) cur.out = g; return g;
   }
   function track(src, t, dur) { voiceOn(t + dur + 0.05); src.start(t); src.stop(t + dur + 0.05); }
   // A boom: a low sine that drops in pitch, with a little body an octave up.
@@ -211,8 +303,7 @@
       slam(d, t, 0.8); boom(d, t, { f0: 140, f1: 45, dur: 0.35, gain: 0.9, big: true }); boom(d, t, { f0: 230, f1: 110, dur: 0.15, gain: 0.45, big: true, body: 0 });
       buzz(d, t, { f0: 500, f1: 1800, rate0: 90, rate1: 30, dur: te, gain: 0.6, q: 1.2 });
       // everything else drops away for the whole event, music too
-      bus.gain.cancelScheduledValues(t); bus.gain.setValueAtTime(bus.gain.value, t); bus.gain.linearRampToValueAtTime(0.12, t + te);
-      bus.gain.setValueAtTime(0.12, t + T + 0.1); bus.gain.linearRampToValueAtTime(1, t + T + 1.1);
+      for (const { gain } of [bus, beast]) { gain.cancelScheduledValues(t); gain.setValueAtTime(gain.value, t); gain.linearRampToValueAtTime(0.12, t + te); gain.setValueAtTime(0.12, t + T + 0.1); gain.linearRampToValueAtTime(1, t + T + 1.1); }
       musicIn.gain.cancelScheduledValues(t); musicIn.gain.setValueAtTime(musicIn.gain.value, t); musicIn.gain.linearRampToValueAtTime(0.25, t + te);
       musicIn.gain.setValueAtTime(0.25, t + cut); musicIn.gain.linearRampToValueAtTime(0, t + cut + 0.005); musicIn.gain.setValueAtTime(0, t + T); musicIn.gain.linearRampToValueAtTime(0.4, t + T + 0.3); musicIn.gain.linearRampToValueAtTime(1, t + T + 1.6);
       // the fall back in: two low saws held on one pitch, through distortion, with a shudder that speeds up as a
@@ -252,6 +343,14 @@
       f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.28);
       g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32); q.connect(f); f.connect(g); g.connect(d); g.connect(grit); track(q, t, 0.33);
       rumble(d, t, { pink: true, lp0: 3000, lp1: 300, dur: 0.5, gain: 0.5, attack: 0.003 }); },
+    forks(d, t) { // Trident: the two forks leave a moment after the middle shot. The same rail, smaller: two short cracks, the second a little lower, each with its own falling shriek
+      for (const [at, k] of [[0.055, 1], [0.105, 0.8]]) {
+        slam(d, t + at, 0.28); boom(d, t + at, { f0: 210 * k, f1: 70 * k, dur: 0.2, gain: 0.34 });
+        const q = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter(), s = t + at; q.type = 'sawtooth'; q.frequency.setValueAtTime(1250 * k, s); q.frequency.exponentialRampToValueAtTime(170 * k, s + 0.2);
+        f.type = 'bandpass'; f.Q.value = 2.4; f.frequency.setValueAtTime(1700 * k, s); f.frequency.exponentialRampToValueAtTime(320 * k, s + 0.2);
+        g.gain.setValueAtTime(0.0001, t); g.gain.setValueAtTime(0.24, s); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.23); q.connect(f); f.connect(g); g.connect(d); g.connect(grit); track(q, s, 0.24);
+      }
+      metal(d, t + 0.105, 165, 0.3, 0.12); },
     scatter(d, t) { // a shotgun: one fat dry bang
       slam(d, t, 0.7); boom(d, t, { f0: 130, f1: 48, dur: 0.22, gain: 0.9 }); crunch(d, t, 0.22, 0.8, 2600); debris(d, t + 0.02, 9, 0.25, 0.4, 1600); },
     // ---- enemies ----
@@ -284,6 +383,162 @@
     zap(d, t, o) { buzz(d, t, { f0: 900, f1: 300, rate0: 110, rate1: 50, dur: 0.3, gain: 1.2 * o.v, q: 2 }); boom(d, t, { f0: 140, f1: 50, dur: 0.3, gain: 0.7 * o.v }); },
     courierPass(d, t, o) { buzz(d, t, { f0: 240, f1: 520, rate0: 40, rate1: 70, dur: 1.2, gain: 0.8 * o.v, swell: true, q: 3 }); },
     courierDie(d, t, o) { boom(d, t, { f0: 110, f1: 30, dur: 0.8, gain: 1.0 * o.v }); crunch(d, t, 0.6, 0.8 * o.v, 2600); metal(d, t, 140, 0.6, 0.3 * o.v); debris(d, t + 0.04, 16, 0.9, 0.5 * o.v, 1100); },
+    // ---- the Harker: a dish that listens. Low struck metal that rings higher as it fills ----
+    hark(d, t, o) { const k = o.k || 0; metal(d, t, 74 * Math.pow(2.6, k), 0.16 + 0.1 * k, (0.16 + 0.22 * k) * o.v); boom(d, t, { f0: 70 + 70 * k, f1: 48 + 50 * k, dur: 0.14, gain: (0.3 + 0.4 * k) * o.v, body: 0.3 }); },
+    harkShut(d, t, o) { for (let i = 0; i < 4; i++) rumble(d, t + i * 0.028, { white: true, lp0: 1300 - 160 * i, lp1: 400, dur: 0.045, gain: 0.55 * o.v }); boom(d, t + 0.1, { f0: 128, f1: 52, dur: 0.26, gain: 0.8 * o.v }); metal(d, t + 0.1, 92, 0.3, 0.25 * o.v); },
+    harkOpen(d, t, o) { buzz(d, t, { f0: 160, f1: 300, rate0: 14, rate1: 30, dur: 0.5, gain: 0.5 * o.v, q: 2, attack: 0.05 }); metal(d, t + 0.45, 120, 0.25, 0.16 * o.v); },
+    harkClank(d, t, o) { metal(d, t, 176, 0.13, 0.5 * o.v); boom(d, t, { f0: 210, f1: 88, dur: 0.16, gain: 0.8 * o.v }); rumble(d, t, { white: true, type: 'bandpass', q: 1.4, lp0: 900, lp1: 420, dur: 0.07, gain: 0.7 * o.v }); }, // folded plates: a dull knock with no ring to it
+    harkIn(d, t, o) { note(d, t, 294, 0.5, 0.13 * o.v); note(d, t + 0.13, 220, 0.8, 0.13 * o.v); }, // into the ring: two notes going down, like a finger on the lips
+    harkSafe(d, t, o) { note(d, t, 220, 0.4, 0.11 * o.v); note(d, t + 0.12, 330, 0.8, 0.12 * o.v); }, // out of it unheard: the same, going up
+    harkHowl(d, t, o) { // an alarm horn the size of a ship: rough low tones that bend up and hold, then the ground shakes
+      const g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 3; lp.frequency.setValueAtTime(260, t); lp.frequency.exponentialRampToValueAtTime(1300, t + 0.5); lp.frequency.exponentialRampToValueAtTime(420, t + 1.6);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.55 * o.v, t + 0.09); g.gain.setValueAtTime(0.55 * o.v, t + 1.0); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
+      for (const f of [58, 61.5, 87]) { const q = ac.createOscillator(); q.type = 'sawtooth'; q.frequency.setValueAtTime(f, t); q.frequency.exponentialRampToValueAtTime(f * 1.5, t + 0.35); q.frequency.setValueAtTime(f * 1.5, t + 1.0); q.frequency.exponentialRampToValueAtTime(f * 1.12, t + 1.6); q.connect(lp); track(q, t, 1.7); }
+      const hg = ac.createGain(), hf = ac.createBiquadFilter(), vib = ac.createOscillator(), vg = ac.createGain(); hf.type = 'lowpass'; hf.frequency.value = 1500; vib.frequency.value = 5.5; vg.gain.value = 9; vib.connect(vg); track(vib, t, 1.9); // the voice over the horn: up, hold, and away, where a tablet can play it
+      hg.gain.setValueAtTime(0.0001, t); hg.gain.linearRampToValueAtTime(0.3 * o.v, t + 0.12); hg.gain.setValueAtTime(0.3 * o.v, t + 1.1); hg.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+      for (const m of [1, 1.503]) { const q = ac.createOscillator(); q.type = 'triangle'; q.frequency.setValueAtTime(210 * m, t); q.frequency.exponentialRampToValueAtTime(470 * m, t + 0.45); q.frequency.setValueAtTime(470 * m, t + 1.0); q.frequency.exponentialRampToValueAtTime(260 * m, t + 1.85); vg.connect(q.frequency); q.connect(hf); track(q, t, 1.9); }
+      hf.connect(hg); hg.connect(d);
+      lp.connect(g); g.connect(d); g.connect(grit); boom(d, t, { f0: 60, f1: 34, dur: 1.5, gain: 1.0 * o.v, attack: 0.05 }); },
+    harkerDie(d, t, o) { boom(d, t, { f0: 112, f1: 30, dur: 0.8, gain: 1.0 * o.v }); crunch(d, t, 0.5, 0.7 * o.v, 2300); metal(d, t, 104, 0.7, 0.3 * o.v); metal(d, t + 0.12, 78, 0.6, 0.2 * o.v); debris(d, t + 0.05, 16, 1.0, 0.5 * o.v, 1000); },
+    packLead(d, t, o) { buzz(d, t, { f0: 78, f1: 150, rate0: 14, rate1: 22, dur: 1.7, gain: 1.7 * o.v, attack: 0.2, q: 2 }); boom(d, t, { f0: 44, f1: 36, dur: 1.7, gain: 0.9 * o.v, attack: 0.2 }); },
+    // ---- the Convoy ----
+    convoyCome(d, t, o) { for (let i = 0; i < 4; i++) { boom(d, t + i * 0.42, { f0: 64, f1: 40, dur: 0.36, gain: (0.45 + 0.13 * i) * o.v }); metal(d, t + i * 0.42, 88, 0.22, 0.16 * o.v); } buzz(d, t, { f0: 80, f1: 160, rate0: 10, rate1: 18, dur: 1.9, gain: 0.7 * o.v, swell: true, q: 2 }); },
+    convoyGo(d, t, o) { boom(d, t, { f0: 90, f1: 32, dur: 1.4, gain: 0.9 * o.v }); buzz(d, t, { f0: 150, f1: 330, rate0: 30, rate1: 52, dur: 1.6, gain: 1.1 * o.v, swell: true, q: 2 }); rumble(d, t, { pink: true, lp0: 500, lp1: 1200, dur: 1.4, gain: 0.5 * o.v, attack: 0.3 }); },
+    // ---- the Pike: a cable drawn tight, then let go ----
+    pikeAim(d, t, o) { buzz(d, t, { f0: 130, f1: 620, rate0: 20, rate1: 96, dur: 1.0, gain: 1.1 * o.v, swell: true, q: 3.5 }); boom(d, t, { f0: 52, f1: 74, dur: 0.9, gain: 0.5 * o.v, attack: 0.3, body: 0.5 }); },
+    pikeGo(d, t, o) { boom(d, t, { f0: 160, f1: 34, dur: 0.6, gain: 1.1 * o.v }); crunch(d, t, 0.3, 0.7 * o.v, 2600); rumble(d, t, { pink: true, type: 'bandpass', q: 0.9, lp0: 1700, lp1: 260, dur: 0.55, gain: 0.9 * o.v, attack: 0.01 }); },
+    pikeStick(d, t, o) { boom(d, t, { f0: 140, f1: 44, dur: 0.45, gain: 1.1 * o.v }); metal(d, t, 176, 0.9, 0.38 * o.v); debris(d, t + 0.02, 12, 0.6, 0.6 * o.v, 1100); buzz(d, t + 0.05, { f0: 260, f1: 180, rate0: 32, rate1: 14, dur: 0.8, gain: 0.5 * o.v, q: 4 }); },
+    pikeTug(d, t, o) { metal(d, t, 150, 0.22, 0.3 * o.v); crunch(d, t, 0.12, 0.4 * o.v, 1500); boom(d, t, { f0: 96, f1: 60, dur: 0.14, gain: 0.5 * o.v }); }, // stuck in a rock, it heaves
+    pikeCall(d, t, o) { note(d, t, 466, 0.16, 0.30 * o.v); note(d, t + 0.15, 622, 0.22, 0.30 * o.v); metal(d, t, 233, 0.3, 0.16 * o.v); }, // one is stuck: come and get it
+    pikeCaught(d, t, o) { boom(d, t, { f0: 150, f1: 40, dur: 0.5, gain: 0.8 * o.v }); note(d, t + 0.05, 392, 0.16, 0.2 * o.v); note(d, t + 0.14, 588, 0.3, 0.2 * o.v); },
+    pikeDie(d, t, o) { boom(d, t, { f0: 124, f1: 34, dur: 0.6, gain: 0.95 * o.v }); crunch(d, t, 0.4, 0.75 * o.v, 2500); metal(d, t, 210, 0.45, 0.28 * o.v); debris(d, t + 0.03, 12, 0.7, 0.5 * o.v, 1300); },
+    // ---- the Threader: a chain running over an edge ----
+    threadJoin(d, t, o) { for (let i = 0; i < 9; i++) rumble(d, t + i * 0.07, { white: true, type: 'bandpass', q: 3, lp0: 500 + 90 * i, dur: 0.035, gain: 0.6 * o.v }); boom(d, t, { f0: 60, f1: 92, dur: 0.75, gain: 0.7 * o.v, attack: 0.2 }); },
+    threadHum(d, t, o) { buzz(d, t, { f0: 210, f1: 190, rate0: 26, rate1: 26, dur: 0.46, gain: 0.5 * o.v, q: 3, attack: 0.08 }); },
+    threadBite(d, t) { boom(d, t, { f0: 150, f1: 48, dur: 0.35, gain: 0.9 }); rumble(d, t, { white: true, type: 'bandpass', q: 2, lp0: 1900, lp1: 500, dur: 0.14, gain: 0.9 }); metal(d, t, 330, 0.18, 0.2); },
+    threadDie(d, t, o) { for (let i = 0; i < 6; i++) { boom(d, t + i * 0.055, { f0: 150 - 12 * i, f1: 44, dur: 0.26, gain: 0.7 * o.v }); rumble(d, t + i * 0.055, { white: true, lp0: 1700 - 160 * i, lp1: 350, dur: 0.05, gain: 0.55 * o.v }); } crunch(d, t + 0.1, 0.6, 0.6 * o.v, 2200); debris(d, t + 0.2, 18, 0.9, 0.5 * o.v, 1300); },
+    // ---- Burn Line, Mother Lode, Carom, Bollard, the Sink ----
+    fireRoar(d, t, o) { const v = o.v * (0.3 + 0.7 * (o.k || 0)); rumble(d, t, { lp0: 240, lp1: 160, dur: 0.75, gain: 0.95 * v, roll: 0.7, attack: 0.22, shape: 1.4 }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.6, lp0: 520, lp1: 380, dur: 0.6, gain: 0.35 * v, roll: 0.9, attack: 0.2, shape: 1.5 }); },
+    fireBite(d, t) { slam(d, t, 0.5); boom(d, t, { f0: 104, f1: 34, dur: 0.6, gain: 1.1 }); crunch(d, t, 0.6, 0.7, 1700); rumble(d, t + 0.05, { white: true, type: 'highpass', lp0: 1500, lp1: 2600, dur: 0.45, gain: 0.16 }); },
+    lodeHum(d, t, o) { boom(d, t, { f0: 41, f1: 35, dur: 1.3, gain: 0.7 * o.v, attack: 0.3, body: 0.8 }); rumble(d, t, { lp0: 170, lp1: 110, dur: 1.2, gain: 0.55 * o.v, roll: 0.8, attack: 0.3, shape: 1.6 }); }, // so much rock, turning
+    lodeBreak(d, t, o) { slam(d, t, 0.9 * o.v); boom(d, t, { f0: 96, f1: 19, dur: 1.9, gain: 1.4 * o.v, big: true }); crunch(d, t, 1.4, 1.1 * o.v, 1700); crunch(d, t + 0.16, 0.9, 0.6 * o.v, 900); debris(d, t + 0.1, 34, 1.9, 0.8 * o.v, 900); rumble(d, t + 0.1, { lp0: 420, lp1: 60, dur: 2.0, gain: 0.9 * o.v, roll: 0.6 }); },
+    drumHit(d, t, o) { const v = o.v; slam(d, t, 0.55 * v); boom(d, t, { f0: 132, f1: 40, dur: 0.55, gain: 1.25 * v }); metal(d, t, 74, 1.1, 0.36 * v); metal(d, t, 121, 0.6, 0.2 * v); }, // a ton of steel, struck
+    drumRoll(d, t, o) { rumble(d, t, { lp0: 210, lp1: 130, dur: 0.6, gain: 0.8 * o.v, roll: 0.9, attack: 0.08, shape: 1.3 }); boom(d, t, { f0: 52, f1: 40, dur: 0.45, gain: 0.4 * o.v, attack: 0.05 }); },
+    vaultKnock(d, t, o) { boom(d, t, { f0: 92, f1: 36, dur: 0.6, gain: 1.1 * o.v }); metal(d, t, 58, 0.8, 0.3 * o.v); },
+    vaultCrack(d, t, o) { slam(d, t, 0.7 * o.v); boom(d, t, { f0: 112, f1: 28, dur: 0.9, gain: 1.3 * o.v }); metal(d, t, 66, 1.3, 0.4 * o.v); crunch(d, t + 0.02, 0.6, 0.7 * o.v, 1900); debris(d, t + 0.1, 10, 0.8, 0.5 * o.v, 1100); },
+    vaultOpen(d, t, o) { slam(d, t, 0.9 * o.v); boom(d, t, { f0: 104, f1: 20, dur: 1.5, gain: 1.4 * o.v, big: true }); for (let i = 0; i < 4; i++) metal(d, t + 0.03 + i * 0.09, 82 - 9 * i, 0.9, 0.3 * o.v); crunch(d, t, 0.9, 0.9 * o.v, 2100); debris(d, t + 0.14, 26, 1.4, 0.7 * o.v, 1300); },
+    domeFall(d, t, o) { boom(d, t, { f0: 210, f1: 38, dur: 0.6, gain: 0.9 * o.v }); buzz(d, t, { f0: 300, f1: 90, rate0: 44, rate1: 7, dur: 0.6, gain: 0.7 * o.v, q: 2 }); },
+    domeRise(d, t, o) { buzz(d, t, { f0: 90, f1: 210, rate0: 8, rate1: 30, dur: 0.8, gain: 0.5 * o.v, swell: true, q: 2 }); boom(d, t + 0.78, { f0: 88, f1: 50, dur: 0.4, gain: 0.7 * o.v }); },
+    bollardDie(d, t, o) { slam(d, t, 0.8 * o.v); boom(d, t, { f0: 118, f1: 24, dur: 1.1, gain: 1.3 * o.v, big: true }); metal(d, t, 70, 0.9, 0.35 * o.v); crunch(d, t, 0.8, 0.9 * o.v, 1800); debris(d, t + 0.1, 20, 1.2, 0.7 * o.v, 1000); },
+    sinkHum(d, t, o) { const v = o.v * (0.25 + 0.75 * (o.k || 0)); boom(d, t, { f0: 38, f1: 31, dur: 0.95, gain: 0.95 * v, attack: 0.25, body: 0.7 }); rumble(d, t, { lp0: 140, lp1: 90, dur: 0.9, gain: 0.5 * v, roll: 0.6, attack: 0.25, shape: 1.5 }); },
+    sinkEat(d, t, o) { boom(d, t, { f0: 74, f1: 18, dur: 1.2, gain: 1.1 * o.v }); crunch(d, t, 0.6, 0.6 * o.v, 900); rumble(d, t, { lp0: 600, lp1: 40, dur: 1.0, gain: 0.8 * o.v }); },
+    // ---- what the later cards do ----
+    coldReady(d, t) { boom(d, t, { f0: 58, f1: 78, dur: 0.22, gain: 0.45 }); metal(d, t, 150, 0.16, 0.12); },
+    coldBurn(d, t) { slam(d, t, 0.45); boom(d, t, { f0: 148, f1: 34, dur: 0.7, gain: 1.15 }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.7, lp0: 1700, lp1: 300, dur: 0.55, gain: 1.0, attack: 0.01 }); },
+    // the late options: Stiller, Limpet, Reef
+    streamIn(d, t, o) { rumble(d, t, { pink: true, type: 'bandpass', q: 1, lp0: 260, lp1: 1100, dur: 0.7, gain: 1.5 * o.v, attack: 0.25 }); boom(d, t, { f0: 70, f1: 110, dur: 0.5, gain: 0.5 * o.v, attack: 0.15, body: 0 }); }, // into the Slipstream: it takes hold
+    streamOut(d, t, o) { rumble(d, t, { pink: true, type: 'bandpass', q: 1, lp0: 1000, lp1: 220, dur: 0.6, gain: 1.0 * o.v, attack: 0.06 }); },
+    houndTumble(d, t, o) { buzz(d, t, { f0: 240, f1: 120, rate0: 30, rate1: 11, dur: 0.4, gain: 0.7 * o.v, q: 3 }); }, // a Hound loses its feet
+    stillIn(d, t, o) { rumble(d, t, { lp0: 900, lp1: 90, dur: 0.6, gain: 0.8 * o.v }); boom(d, t, { f0: 74, f1: 30, dur: 0.7, gain: 0.9 * o.v }); }, // the engine's breath goes out of it
+    stillHum(d, t, o) { buzz(d, t, { f0: 46, f1: 44, rate0: 5, rate1: 5, dur: 0.9, gain: 0.4 * o.v, attack: 0.25, q: 2 }); },
+    stillDie(d, t, o) { slam(d, t, 0.8 * o.v); boom(d, t, { f0: 96, f1: 22, dur: 1.3, gain: 1.25 * o.v, big: true }); metal(d, t, 62, 1.1, 0.35 * o.v); rumble(d, t + 0.15, { lp0: 120, lp1: 900, dur: 0.7, gain: 0.6 * o.v, attack: 0.4 }); debris(d, t + 0.1, 18, 1.2, 0.6 * o.v, 900); },
+    limpBite(d, t, o) { boom(d, t, { f0: 150, f1: 54, dur: 0.16, gain: 0.95 * o.v }); crunch(d, t, 0.14, 0.7 * o.v, 1300); metal(d, t + 0.02, 120, 0.2, 0.25 * o.v); },
+    postSmash(d, t, o) { slam(d, t, 1.0 * o.v); boom(d, t, { f0: 120, f1: 26, dur: 1.0, gain: 1.4 * o.v, big: true }); metal(d, t, 92, 1.2, 0.4 * o.v); buzz(d, t + 0.03, { f0: 420, f1: 60, rate0: 60, rate1: 6, dur: 0.8, gain: 0.8 * o.v, q: 2 }); debris(d, t + 0.05, 16, 1.0, 0.7 * o.v, 1000); }, // a post lands, and its dome goes off
+    limpCoil(d, t, o) { buzz(d, t, { f0: 150, f1: 420, rate0: 18, rate1: 46, dur: 0.45, gain: 0.7 * o.v, attack: 0.2, q: 4 }); }, // it winds up: rising, faster and faster
+    limpLeap(d, t, o) { rumble(d, t, { white: true, type: 'bandpass', q: 1.5, lp0: 500, lp1: 1700, dur: 0.2, gain: 0.8 * o.v }); boom(d, t, { f0: 190, f1: 70, dur: 0.18, gain: 0.6 * o.v }); },
+    limpTear(d, t, o) { rumble(d, t, { white: true, type: 'bandpass', q: 1.2, lp0: 700, lp1: 2200, dur: 0.16, gain: 0.6 * o.v }); boom(d, t, { f0: 130, f1: 50, dur: 0.22, gain: 0.7 * o.v }); },
+    limpDie(d, t, o) { crunch(d, t, 0.2, 0.7 * o.v, 1700); boom(d, t, { f0: 140, f1: 44, dur: 0.26, gain: 0.75 * o.v }); },
+    reefPeel(d, t, o) { const n = Math.min(12, o.n || 1); crunch(d, t, 0.16, 0.55 * o.v, 1300 + 60 * n); boom(d, t, { f0: 92 + 5 * n, f1: 50, dur: 0.2, gain: 0.6 * o.v }); debris(d, t + 0.02, 5, 0.3, 0.45 * o.v, 1500); },
+    // the Dredger: everything about it is low
+    dredgeCome(d, t, o) { for (let i = 0; i < 2; i++) { buzz(d, t + i * 1.5, { f0: 44, f1: 41, rate0: 22, rate1: 20, dur: 1.3, gain: 1.1 * o.v, attack: 0.2, q: 2 }); boom(d, t + i * 1.5, { f0: 52, f1: 36, dur: 1.5, gain: 1.0 * o.v, attack: 0.2 }); } rumble(d, t, { lp0: 90, lp1: 260, dur: 3.2, gain: 0.8 * o.v, attack: 0.8, roll: 0.5 }); },
+    dredgeHum(d, t, o) { rumble(d, t, { lp0: 170, lp1: 150, dur: 1.1, gain: 0.55 * o.v, attack: 0.3, roll: 0.4 }); buzz(d, t, { f0: 38, f1: 37, rate0: 9, rate1: 9, dur: 1.1, gain: 0.4 * o.v, attack: 0.3, q: 2 }); },
+    dredgeEat(d, t, o) { const s = o.s || 1; slam(d, t, 0.3 * s * o.v); for (let i = 0; i < 2 + s; i++) crunch(d, t + i * 0.09, 0.22, 0.5 * o.v, 1500 - 180 * i); rumble(d, t, { lp0: 700, lp1: 90, dur: 0.7, gain: 0.6 * o.v, roll: 0.7 }); },
+    dredgeWarn(d, t, o) { for (let i = 0; i < 3; i++) { buzz(d, t + i * 0.34, { f0: 70, f1: 66, rate0: 30, rate1: 30, dur: 0.22, gain: 0.8 * o.v, q: 2 }); boom(d, t + i * 0.34, { f0: 66, f1: 52, dur: 0.24, gain: 0.7 * o.v }); } },
+    dredgeOpen(d, t, o) { metal(d, t, 44, 1.6, 0.45 * o.v); rumble(d, t, { lp0: 260, lp1: 620, dur: 1.0, gain: 0.8 * o.v, attack: 0.15, roll: 0.6 }); slam(d, t + 0.85, 0.7 * o.v); boom(d, t + 0.85, { f0: 70, f1: 28, dur: 0.9, gain: 1.0 * o.v, big: true }); },
+    podHit(d, t, o) { slam(d, t, 0.6 * o.v); metal(d, t, 84, 0.6, 0.4 * o.v); crunch(d, t, 0.3, 0.7 * o.v, 1700); },
+    podBreak(d, t, o) { slam(d, t, 1.0 * o.v); boom(d, t, { f0: 116, f1: 20, dur: 1.7, gain: 1.4 * o.v, big: true }); crunch(d, t, 0.9, 1.0 * o.v, 2000); debris(d, t + 0.1, 28, 1.7, 0.8 * o.v, 850); rumble(d, t + 0.1, { lp0: 900, lp1: 60, dur: 1.6, gain: 0.9 * o.v, roll: 0.6 }); },
+    bayOpen(d, t, o) { metal(d, t, 74, 0.5, 0.3 * o.v); rumble(d, t, { lp0: 160, lp1: 420, dur: 0.5, gain: 0.5 * o.v, attack: 0.15 }); },
+    bayThrow(d, t, o) { boom(d, t, { f0: 105, f1: 34, dur: 0.6, gain: 1.05 * o.v }); slam(d, t, 0.5 * o.v); },
+    cellBreak(d, t, o) { boom(d, t, { f0: 150, f1: 26, dur: 0.9, gain: 1.15 * o.v }); crunch(d, t, 0.35, 0.8 * o.v, 2600); rumble(d, t, { white: true, type: 'bandpass', q: 1, lp0: 2400, lp1: 500, dur: 0.4, gain: 0.4 * o.v }); debris(d, t + 0.05, 14, 0.8, 0.5 * o.v, 1600); },
+    dredgeDie(d, t, o) { for (let i = 0; i < 9; i++) { boom(d, t + i * 0.11, { f0: 120 - 7 * i, f1: 20, dur: 1.1, gain: 0.8 * o.v, big: true }); if (i % 2 === 0) crunch(d, t + i * 0.11, 0.6, 0.7 * o.v, 1800); } slam(d, t + 1.0, 1.1 * o.v); boom(d, t + 1.05, { f0: 62, f1: 16, dur: 3.2, gain: 1.7 * o.v, big: true }); metal(d, t + 0.3, 40, 2.6, 0.45 * o.v); debris(d, t + 0.4, 60, 3.4, 1.0 * o.v, 800); rumble(d, t + 0.2, { lp0: 800, lp1: 40, dur: 4, gain: 1.2 * o.v, roll: 0.6 }); },
+    // the Outrider
+    riderCome(d, t, o) { buzz(d, t, { f0: 62, f1: 96, rate0: 20, rate1: 44, dur: 1.4, gain: 0.8 * o.v, attack: 0.3, q: 2 }); boom(d, t + 1.2, { f0: 88, f1: 34, dur: 0.9, gain: 1.0 * o.v }); },
+    riderRun(d, t, o) { rumble(d, t, { lp0: 200, lp1: 760, dur: 0.6, gain: 0.55 * o.v, attack: 0.25 }); buzz(d, t, { f0: 58, f1: 84, rate0: 24, rate1: 40, dur: 0.6, gain: 0.45 * o.v, attack: 0.2, q: 2 }); },
+    joustLost(d, t, o) { slam(d, t, 0.9 * o.v); boom(d, t, { f0: 110, f1: 28, dur: 0.8, gain: 1.2 * o.v }); metal(d, t, 100, 0.5, 0.35 * o.v); },
+    plateOff(d, t, o) { slam(d, t, 0.8 * o.v); metal(d, t, 132, 0.7, 0.45 * o.v); crunch(d, t, 0.35, 0.8 * o.v, 2100); boom(d, t, { f0: 124, f1: 36, dur: 0.6, gain: 1.0 * o.v }); debris(d, t + 0.06, 10, 0.8, 0.5 * o.v, 1400); },
+    riderDie(d, t, o) { slam(d, t, 1.0 * o.v); for (let i = 0; i < 3; i++) boom(d, t + i * 0.18, { f0: 128 - 20 * i, f1: 22, dur: 1.4, gain: 1.2 * o.v, big: true }); crunch(d, t, 0.9, 1.0 * o.v, 2200); metal(d, t + 0.1, 70, 1.4, 0.4 * o.v); debris(d, t + 0.1, 30, 2, 0.8 * o.v, 1000); },
+    skimPeel(d, t, o) { rumble(d, t, { white: true, type: 'bandpass', q: 1.4, lp0: 2300, lp1: 900, dur: 0.12, gain: 0.55 * o.v }); crunch(d, t, 0.14, 0.4 * o.v, 1500); boom(d, t, { f0: 120, f1: 66, dur: 0.14, gain: 0.35 * o.v }); },
+    bowThrow(d, t) { boom(d, t, { f0: 128, f1: 38, dur: 0.5, gain: 0.95 }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.8, lp0: 500, lp1: 1100, dur: 0.35, gain: 0.6, attack: 0.02 }); },
+    rackSwap(d, t) { metal(d, t, 96, 0.16, 0.24); boom(d, t, { f0: 84, f1: 58, dur: 0.12, gain: 0.5 }); metal(d, t + 0.09, 128, 0.18, 0.24); boom(d, t + 0.09, { f0: 96, f1: 60, dur: 0.14, gain: 0.6 }); },
+    // ---- the newer cards and weapons (arms-new.js) ----
+    softBurst(d, t, o) { boom(d, t, { f0: 92, f1: 40, dur: 0.26, gain: 0.75 * o.v }); rumble(d, t, { pink: true, lp0: 850, lp1: 170, dur: 0.24, gain: 1.1 * o.v, roll: 0.7, attack: 0.012 }); rumble(d, t + 0.03, { type: 'bandpass', q: 3, lp0: 520, lp1: 210, dur: 0.16, gain: 0.8 * o.v, roll: 0.6 }); }, // dull and wet, not a crack
+    ploughGrit(d, t) { debris(d, t, 9, 0.24, 0.65, 1000); rumble(d, t, { pink: true, type: 'bandpass', q: 0.8, lp0: 900, lp1: 500, dur: 0.16, gain: 0.6 }); boom(d, t, { f0: 104, f1: 60, dur: 0.12, gain: 0.35 }); }, // gravel on a hull
+    smoulder(d, t, o) { for (let i = 0; i < 6; i++) crunch(d, t + i * 0.09 + Math.random() * 0.04, 0.07, (0.22 + 0.07 * i) * o.v, 1300); rumble(d, t, { lp0: 150, lp1: 420, dur: 0.12, attack: 0.5, gain: 0.7 * o.v, roll: 0.6 }); }, // it creaks and gives
+    smoulBreak(d, t, o) { boom(d, t, { f0: 70, f1: 24, dur: 1.0, gain: 1.1 * o.v }); rumble(d, t, { lp0: 320, lp1: 60, dur: 0.8, gain: 0.9 * o.v, roll: 0.5 }); },
+    undertow(d, t) { boom(d, t, { f0: 44, f1: 96, dur: 0.75, gain: 1.35, attack: 0.05, big: true }); slam(d, t, 0.35); rumble(d, t, { pink: true, type: 'bandpass', q: 0.8, lp0: 260, lp1: 1500, dur: 0.6, gain: 1.0, attack: 0.05 }); }, // a second, deeper hit that rises with the ship
+    press(d, t, o) { rumble(d, t, { type: 'bandpass', q: 2.4, lp0: 260, lp1: 620, dur: 0.12, attack: 0.4, gain: 1.1 * o.v, roll: 0.3 }); boom(d, t, { f0: 46, f1: 80, dur: 0.42, gain: 0.7 * o.v, attack: 0.25 }); boom(d, t + 0.45, { f0: 120, f1: 38, dur: 0.42, gain: 1.0 * o.v }); metal(d, t + 0.45, 88, 0.3, 0.24 * o.v); }, // a hydraulic press, and its stop
+    ingot(d, t) { metal(d, t, 132, 0.6, 0.34); metal(d, t + 0.004, 199, 0.45, 0.18); boom(d, t, { f0: 150, f1: 58, dur: 0.35, gain: 0.95 }); crunch(d, t, 0.06, 0.4, 2400); }, // an anvil
+    hinge(d, t) { rumble(d, t, { type: 'bandpass', q: 7, lp0: 210, lp1: 340, dur: 0.28, gain: 1.5, attack: 0.03, roll: 0.8 }); metal(d, t, 64, 0.32, 0.14); },
+    backdraft(d, t) { slam(d, t, 0.8); boom(d, t, { f0: 128, f1: 30, dur: 0.55, gain: 1.3, big: true }); rumble(d, t + 0.02, { pink: true, lp0: 1900, lp1: 220, dur: 0.6, gain: 1.7, roll: 0.45, attack: 0.02, shape: 1.5 }); buzz(d, t + 0.02, { f0: 300, f1: 130, rate0: 62, rate1: 34, dur: 0.5, gain: 0.6, q: 0.9 }); }, // an afterburner lighting
+    sledge(d, t) { slam(d, t, 0.8); boom(d, t, { f0: 96, f1: 24, dur: 1.0, gain: 1.0, big: true }); rumble(d, t + 0.03, { pink: true, type: 'bandpass', q: 0.6, lp0: 2100, lp1: 240, dur: 0.85, gain: 1.6, attack: 0.03, roll: 0.3, shape: 1.3 }); // a slam, then a falling roar
+      slam(d, t + 0.03, 0.8); boom(d, t + 0.012, { f0: 330, f1: 74, dur: 0.42, gain: 1.0, sweep: 0.45, big: true }); boom(d, t + 0.05, { f0: 185, f1: 58, dur: 0.7, gain: 0.9, big: true }); // the shock front: a second, harder blow whose weight lies where a tablet can play it
+      crunch(d, t + 0.03, 0.5, 1.2, 1700); rumble(d, t + 0.02, { pink: true, type: 'bandpass', q: 0.9, lp0: 720, lp1: 190, dur: 0.6, gain: 1.9, attack: 0.008, roll: 0.35 }); debris(d, t + 0.14, 26, 1.1, 0.7, 1100); },
+    ringShot(d, t) { slam(d, t + 0.045, 0.55); boom(d, t + 0.045, { f0: 176, f1: 58, dur: 0.3, gain: 0.9 }); crunch(d, t + 0.045, 0.3, 0.75, 1900); metal(d, t + 0.05, 124, 0.24, 0.24); debris(d, t + 0.1, 18, 0.55, 0.5, 1300); }, // right behind the Scatter's own bang: a second, wider one, and the casings ring on all round
+    handbrake(d, t, o) { metal(d, t, 92, 0.16, 0.3 * o.v); rumble(d, t + 0.01, { pink: true, type: 'bandpass', q: 5, lp0: 760, lp1: 250, dur: 0.42, gain: 2.4 * o.v, attack: 0.03, roll: 0.55, shape: 1.2 }); buzz(d, t + 0.01, { f0: 520, f1: 210, rate0: 74, rate1: 30, dur: 0.36, gain: 0.7 * o.v, q: 2.2 }); boom(d, t + 0.3, { f0: 190, f1: 72, dur: 0.24, gain: 0.8 * o.v }); metal(d, t + 0.3, 138, 0.2, 0.2 * o.v); }, // over the Backdraft: everything that is not bolted down slides across with a groan, and it locks into the new course
+    laneIn(d, t) { for (let i = 0; i < 2; i++) { boom(d, t + i * 0.09, { f0: 140 * (1 + 0.5 * i), f1: 210 * (1 + 0.5 * i), dur: 0.22, gain: 0.26, attack: 0.02 }); metal(d, t + i * 0.09, 156 * (1 + 0.5 * i), 0.16, 0.12); } buzz(d, t, { f0: 260, f1: 640, rate0: 30, rate1: 60, dur: 0.3, gain: 0.6, q: 2.4, attack: 0.05 }); }, // two rails begin to sing
+    laneRam(d, t, o) { const k = 1 + 0.06 * ((o && o.n) || 1); metal(d, t, 176 * k, 0.2, 0.34); boom(d, t, { f0: 170 * k, f1: 96, dur: 0.16, gain: 0.6 }); }, // a rock broken in it for nothing: the rail rings, higher each time
+    laneShut(d, t) { boom(d, t, { f0: 190, f1: 88, dur: 0.3, gain: 0.45, attack: 0.02 }); buzz(d, t, { f0: 560, f1: 200, rate0: 50, rate1: 18, dur: 0.28, gain: 0.7, q: 2.4 }); },
+    slowBurn(d, t, o) { const T = (o && o.t) || 1.5; rumble(d, t + 0.18, { pink: true, lp0: 900, lp1: 620, dur: 0.3, attack: T - 0.3, gain: 2.6, roll: 0.35, shape: 0.6 }); rumble(d, t + 0.12, { pink: true, type: 'bandpass', q: 1.1, lp0: 1500, lp1: 1100, dur: T - 0.15, attack: 0.2, gain: 1.7, roll: 0.5, shape: 0.7 }); buzz(d, t + 0.15, { f0: 210, f1: 170, rate0: 38, rate1: 27, dur: T - 0.2, gain: 1.3, q: 1.2 }); }, // the afterburner's roar held on, with a flutter in it
+    burnOut(d, t) { for (const [at, v] of [[0, 0.9], [0.09, 0.6], [0.21, 0.4]]) { boom(d, t + at, { f0: 150, f1: 58, dur: 0.12, gain: 0.55 * v }); rumble(d, t + at, { pink: true, lp0: 1300, lp1: 260, dur: 0.1, gain: 1.1 * v, attack: 0.005 }); } }, // and a cough or two when the gas runs out
+    haul(d, t, o) { const T = o.t || 1; rumble(d, t + 0.12, { pink: true, type: 'bandpass', q: 1.6, lp0: 330, lp1: 620, dur: 0.22, gain: 3.4, attack: T - 0.2, roll: 0.75, shape: 1.1 }); buzz(d, t + 0.1, { f0: 260, f1: 520, rate0: 30, rate1: 52, dur: T - 0.12, gain: 3.2, q: 1.7, swell: true }); boom(d, t + 0.1, { f0: 120, f1: 205, dur: 0.3, gain: 0.45, attack: T - 0.3 }); debris(d, t + 0.2, Math.round(30 * T), T, 1.3, 1200); }, // under the Sledge's falling roar: two runners grinding through gravel, and unlike the roar it climbs until the charge ends
+    haulOut(d, t) { metal(d, t, 104, 0.3, 0.3); metal(d, t + 0.05, 156, 0.26, 0.22); boom(d, t, { f0: 150, f1: 62, dur: 0.3, gain: 0.95 }); rumble(d, t + 0.02, { pink: true, type: 'bandpass', q: 0.8, lp0: 1500, lp1: 380, dur: 0.4, gain: 0.8, attack: 0.02 }); }, // the blade folds in: a double clank, and the wind goes on
+    handFree(d, t) { metal(d, t, 196, 0.26, 0.26); boom(d, t, { f0: 230, f1: 110, dur: 0.18, gain: 0.55 }); }, // the ram that cost nothing: a clear ring
+    cleanBreak(d, t, o) { slam(d, t, 0.45 * o.v); crunch(d, t, 0.16, 1.0 * o.v, 3000); boom(d, t, { f0: 196, f1: 46, dur: 0.34, gain: 1.05 * o.v }); metal(d, t, 176, 0.16, 0.2 * o.v); rumble(d, t + 0.03, { pink: true, type: 'bandpass', q: 0.8, lp0: 1700, lp1: 420, dur: 0.34, gain: 0.8 * o.v, attack: 0.02 }); }, // split at one stroke, and the grit runs off both sides of the bow
+    swipeOut(d, t) { rumble(d, t, { pink: true, type: 'bandpass', q: 3.5, lp0: 420, lp1: 1050, dur: 0.12, gain: 2.6, attack: 0.05 }); metal(d, t + 0.04, 232, 0.2, 0.2); }, // a blade is drawn
+    swipe(d, t, o) { rumble(d, t, { white: true, type: 'bandpass', q: 2.2, lp0: 2300, lp1: 520, dur: 0.17, gain: 1.7 * o.v, attack: 0.012, shape: 1.6 }); metal(d, t + 0.02, 246, 0.24, 0.22 * o.v); boom(d, t + 0.02, { f0: 172, f1: 64, dur: 0.24, gain: 0.95 * o.v }); }, // and mows: a swish, a ring of steel, a thud
+    rollUp(d, t, o) { const f = 74 * Math.pow(1.09, o.n || 1); boom(d, t, { f0: f * 2, f1: f, dur: 0.2, gain: 0.75 }); metal(d, t, f * 1.5, 0.15, 0.22); }, // one more ram in the row: each knock a little higher
+    rollOn(d, t) { boom(d, t, { f0: 88, f1: 176, dur: 0.4, gain: 0.95, attack: 0.03 }); buzz(d, t, { f0: 150, f1: 420, rate0: 9, rate1: 34, dur: 0.45, gain: 1.0, q: 2, attack: 0.03 }); for (let i = 0; i < 3; i++) metal(d, t + i * 0.07, 112 + 34 * i, 0.16, 0.22); }, // a heavy wheel gets going: from here on rams are free
+    rollOff(d, t) { buzz(d, t, { f0: 300, f1: 90, rate0: 26, rate1: 5, dur: 0.45, gain: 0.7, q: 2 }); boom(d, t + 0.3, { f0: 84, f1: 44, dur: 0.22, gain: 0.5 }); }, // and runs down
+    shellForge(d, t) { const u = t + 0.3; metal(d, u, 118, 0.7, 0.36); metal(d, u + 0.004, 177, 0.5, 0.2); boom(d, u, { f0: 176, f1: 52, dur: 0.4, gain: 1.15 }); crunch(d, u, 0.08, 0.5, 2600); rumble(d, u + 0.16, { pink: true, type: 'bandpass', q: 0.8, lp0: 2300, lp1: 700, dur: 0.5, gain: 0.9, attack: 0.04 }); metal(d, u + 0.5, 236, 0.45, 0.24); boom(d, u + 0.5, { f0: 260, f1: 118, dur: 0.24, gain: 0.7 }); }, // behind the Blast falling in: one stroke on a big anvil, the hiss of hot steel in water, and the finished shot rings
+    smithTick(d, t, o) { const f = 150 + 90 * (o.k || 0); metal(d, t + 0.05, f, 0.12, 0.22); boom(d, t + 0.05, { f0: f * 1.2, f1: 84, dur: 0.1, gain: 0.4 }); }, // one more rock for the Gunsmith: a tap of a small hammer, higher the nearer the shot is
+    gunsmith(d, t) { for (const [k, f, g] of [[0.05, 132, 0.8], [0.2, 148, 0.9], [0.36, 176, 1.15]]) { metal(d, t + k, f, 0.24 + 0.2 * k, 0.3 * g); boom(d, t + k, { f0: f * 1.25, f1: 62, dur: 0.2, gain: 0.8 * g }); crunch(d, t + k, 0.05, 0.4 * g, 2500); } metal(d, t + 0.62, 98, 0.16, 0.3); boom(d, t + 0.62, { f0: 128, f1: 58, dur: 0.2, gain: 1.0 }); metal(d, t + 0.7, 210, 0.3, 0.2); }, // three quick strokes, each higher, and the shot is pushed home and locked
+    parting(d, t) { metal(d, t + 0.1, 132, 0.12, 0.3); boom(d, t + 0.1, { f0: 150, f1: 70, dur: 0.12, gain: 0.7 }); crunch(d, t + 0.1, 0.03, 0.4, 2500); buzz(d, t + 0.12, { f0: 170, f1: 520, rate0: 26, rate1: 90, dur: 0.24, gain: 1.5, q: 2, swell: true }); metal(d, t + 0.26, 198, 0.12, 0.3); boom(d, t + 0.26, { f0: 220, f1: 92, dur: 0.1, gain: 0.7 }); }, // behind the last shot of a weapon: the lock goes back by itself, winds up, and catches. Then the second shot
+    sledgeCrack(d, t, o) { crunch(d, t, 0.12, 0.85 * o.v, 2600); boom(d, t, { f0: 150, f1: 52, dur: 0.18, gain: 0.8 * o.v }); },
+    backdraftLoad(d, t) { metal(d, t, 110, 0.14, 0.26); boom(d, t, { f0: 90, f1: 60, dur: 0.14, gain: 0.5 }); rumble(d, t + 0.12, { pink: true, type: 'bandpass', q: 1.2, lp0: 420, lp1: 1300, dur: 0.1, attack: 0.18, gain: 0.7 }); boom(d, t + 0.32, { f0: 130, f1: 70, dur: 0.2, gain: 0.6 }); }, // a valve opens and the gas comes up
+    sledgeLoad(d, t) { boom(d, t, { f0: 84, f1: 36, dur: 0.4, gain: 1.0 }); metal(d, t, 70, 0.4, 0.3); metal(d, t + 0.2, 98, 0.35, 0.26); boom(d, t + 0.2, { f0: 100, f1: 44, dur: 0.3, gain: 0.8 }); }, // something very heavy is bolted on
+    // ---- the steps of the cards and the later ones (cards-deep.js) ----
+    flip(d, t, o) { slam(d, t, 0.5 * o.v); boom(d, t, { f0: 74, f1: 168, dur: 0.34, gain: 1.1 * o.v, attack: 0.02 }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.9, lp0: 420, lp1: 1700, dur: 0.4, gain: 1.1 * o.v, attack: 0.02 }); metal(d, t, 118, 0.2, 0.24 * o.v); }, // a spring lets go
+    shaveKick(d, t) { rumble(d, t, { pink: true, type: 'bandpass', q: 1.6, lp0: 700, lp1: 1500, dur: 0.16, gain: 0.7, attack: 0.02 }); boom(d, t, { f0: 128, f1: 190, dur: 0.12, gain: 0.35 }); },
+    thunder(d, t) { crunch(d, t, 0.14, 1.1, 3200); slam(d, t, 1.0); boom(d, t + 0.01, { f0: 210, f1: 36, dur: 0.8, gain: 1.3, big: true }); rumble(d, t + 0.05, { pink: true, lp0: 1100, lp1: 90, dur: 1.3, gain: 1.2, roll: 0.75, attack: 0.02 }); rumble(d, t + 0.35, { lp0: 420, lp1: 60, dur: 1.1, gain: 0.8, roll: 0.85, attack: 0.15 }); }, // a crack, and it rolls away
+    pinReady(d, t) { for (let i = 0; i < 4; i++) metal(d, t + i * i * 0.022, 150 + 26 * i, 0.09, 0.2); boom(d, t, { f0: 96, f1: 190, dur: 0.24, gain: 0.55, attack: 0.02 }); }, // a spring is wound up
+    pinHit(d, t) { metal(d, t, 262, 0.34, 0.3); metal(d, t + 0.003, 393, 0.24, 0.16); slam(d, t, 0.7); boom(d, t, { f0: 240, f1: 62, dur: 0.36, gain: 1.1 }); }, // the bumper
+    lodePull(d, t) { rumble(d, t, { pink: true, type: 'bandpass', q: 2.2, lp0: 1300, lp1: 340, dur: 0.1, gain: 0.9, attack: 0.22, shape: 2 }); metal(d, t + 0.2, 142, 0.2, 0.2); boom(d, t, { f0: 60, f1: 128, dur: 0.3, gain: 0.6, attack: 0.1 }); },
+    shieldBurst(d, t) { crunch(d, t, 0.3, 0.9, 3400); boom(d, t, { f0: 330, f1: 48, dur: 0.6, gain: 1.2, big: true }); slam(d, t + 0.01, 0.8); for (let i = 0; i < 6; i++) metal(d, t + 0.02 + i * 0.035, 310 - 26 * i, 0.22, 0.16); rumble(d, t + 0.03, { pink: true, type: 'bandpass', q: 0.8, lp0: 1900, lp1: 260, dur: 0.6, gain: 1.0, attack: 0.02 }); }, // glass, and a blow behind it
+    arc(d, t, o) { buzz(d, t, { f0: 900, f1: 300, rate0: 96, rate1: 40, dur: 0.16, gain: 0.9 * o.v, q: 1.6 }); crunch(d, t, 0.05, 0.7 * o.v, 3600); boom(d, t, { f0: 210, f1: 90, dur: 0.12, gain: 0.5 * o.v }); },
+    fault(d, t) { for (let i = 0; i < 9; i++) crunch(d, t + 0.08 + i * 0.045 + Math.random() * 0.02, 0.07, 0.75 - 0.05 * i, 1500 + 130 * i); rumble(d, t + 0.06, { lp0: 260, lp1: 90, dur: 0.6, gain: 0.8, roll: 0.7 }); }, // the cracks run off to both sides
+    swing(d, t) { slam(d, t, 0.9); boom(d, t, { f0: 150, f1: 26, dur: 0.9, gain: 1.2, big: true }); crunch(d, t + 0.02, 0.4, 1.0, 1900); rumble(d, t + 0.02, { pink: true, type: 'bandpass', q: 0.7, lp0: 1500, lp1: 210, dur: 0.6, gain: 1.4, attack: 0.02, roll: 0.3 }); metal(d, t, 82, 0.4, 0.3); }, // the hammer comes down once more
+    // ---- the Cairn: tons of rock drawn together, held, and thrown ----
+    cairnCome(d, t, o) { boom(d, t, { f0: 40, f1: 26, dur: 2.6, gain: 1.2 * o.v, attack: 0.4, big: true }); rumble(d, t, { lp0: 90, lp1: 380, dur: 2.4, gain: 0.9 * o.v, roll: 0.8, attack: 0.8, shape: 1.4 }); for (let i = 0; i < 5; i++) crunch(d, t + 0.5 + i * 0.34, 0.3, (0.3 + 0.08 * i) * o.v, 900); },
+    cairnPull(d, t, o) { rumble(d, t, { lp0: 130, lp1: 300, dur: 1.1, gain: 0.7 * o.v, roll: 0.8, attack: 0.5, shape: 1.6 }); boom(d, t + 0.1, { f0: 34, f1: 46, dur: 0.9, gain: 0.6 * o.v, attack: 0.35 }); },
+    cairnKnock(d, t, o) { boom(d, t, { f0: 96, f1: 38, dur: 0.32, gain: 0.95 * o.v }); crunch(d, t, 0.18, 0.55 * o.v, 1200); },
+    cairnClench(d, t, o) { rumble(d, t, { lp0: 160, lp1: 900, dur: 0.15, gain: 0.9 * o.v, attack: 1.0, shape: 2.4, roll: 0.5 }); boom(d, t, { f0: 38, f1: 88, dur: 1.15, gain: 1.0 * o.v, attack: 0.9 }); for (let i = 0; i < 8; i++) crunch(d, t + 0.1 + i * 0.12, 0.12, (0.2 + 0.07 * i) * o.v, 800 + 120 * i); },
+    cairnThrow(d, t, o) { slam(d, t, 1.0 * o.v); boom(d, t, { f0: 116, f1: 20, dur: 1.7, gain: 1.5 * o.v, big: true }); crunch(d, t, 0.8, 1.0 * o.v, 1700); debris(d, t + 0.05, 30, 1.5, 0.8 * o.v, 1000); rumble(d, t, { lp0: 900, lp1: 90, dur: 1.4, gain: 1.0 * o.v, roll: 0.6 }); },
+    cairnRun(d, t, o) { boom(d, t, { f0: 70, f1: 128, dur: 0.5, gain: 0.8 * o.v, attack: 0.06 }); buzz(d, t, { f0: 110, f1: 60, rate0: 26, rate1: 9, dur: 1.2, gain: 0.9 * o.v, q: 2 }); rumble(d, t, { pink: true, lp0: 700, lp1: 200, dur: 1.0, gain: 0.6 * o.v }); },
+    cairnSeam(d, t, o) { slam(d, t, 0.9 * o.v); boom(d, t, { f0: 128, f1: 24, dur: 1.3, gain: 1.4 * o.v, big: true }); metal(d, t, 62, 1.4, 0.45 * o.v); metal(d, t + 0.02, 97, 1.0, 0.3 * o.v); crunch(d, t, 0.7, 0.9 * o.v, 2200); debris(d, t + 0.08, 18, 1.2, 0.6 * o.v, 1200); },
+    cairnDie(d, t, o) { slam(d, t, 1.0 * o.v); for (let i = 0; i < 4; i++) boom(d, t + i * 0.16, { f0: 124 - 18 * i, f1: 18, dur: 1.8, gain: (1.4 - 0.2 * i) * o.v, big: true }); crunch(d, t, 1.6, 1.1 * o.v, 1800); debris(d, t + 0.15, 44, 2.6, 0.9 * o.v, 900); rumble(d, t + 0.1, { lp0: 700, lp1: 50, dur: 2.8, gain: 1.1 * o.v, roll: 0.6 }); metal(d, t, 48, 2.0, 0.4 * o.v); },
+    // ---- the Scrambler: joints, pressure, and a cutting torch ----
+    scramCome(d, t, o) { for (let i = 0; i < 6; i++) { metal(d, t + i * 0.11 + 0.03 * (i % 2), 118 + 22 * (i % 3), 0.12, 0.2 * o.v); boom(d, t + i * 0.11, { f0: 90, f1: 60, dur: 0.12, gain: 0.35 * o.v }); } slam(d, t + 0.7, 0.6 * o.v); boom(d, t + 0.7, { f0: 118, f1: 34, dur: 1.2, gain: 1.0 * o.v, big: true }); buzz(d, t + 0.75, { f0: 170, f1: 88, rate0: 26, rate1: 12, dur: 1.3, gain: 1.3 * o.v, q: 2 }); metal(d, t + 0.72, 82, 1.1, 0.3 * o.v); }, // many joints, then the weight of the thing
+    scramCoil(d, t, o) { rumble(d, t, { white: true, type: 'bandpass', q: 1.6, lp0: 420, lp1: 1500, dur: 0.06, gain: 0.4 * o.v, attack: 0.3, shape: 2 }); for (let i = 0; i < 4; i++) metal(d, t + i * 0.07, 140 + 18 * i, 0.07, 0.12 * o.v); },
+    scramJet(d, t, o) { boom(d, t, { f0: 170, f1: 40, dur: 0.38, gain: 1.05 * o.v }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.8, lp0: 1500, lp1: 240, dur: 0.36, gain: 1.0 * o.v, attack: 0.008 }); },
+    scramStop(d, t, o) { boom(d, t, { f0: 88, f1: 46, dur: 0.24, gain: 0.8 * o.v }); for (let i = 0; i < 5; i++) metal(d, t + i * 0.022, 104 + 26 * (i % 3), 0.12, 0.17 * o.v); },
+    scramAim(d, t, o) { buzz(d, t, { f0: 92, f1: 350, rate0: 16, rate1: 70, dur: 1.05, gain: 0.95 * o.v, swell: true, q: 3 }); boom(d, t, { f0: 46, f1: 70, dur: 0.95, gain: 0.5 * o.v, attack: 0.4 }); },
+    scramLock(d, t, o) { for (let i = 0; i < 3; i++) { boom(d, t + i * 0.15, { f0: 230 + 50 * i, f1: 130 + 30 * i, dur: 0.1, gain: 0.95 * o.v }); metal(d, t + i * 0.15, 260 + 60 * i, 0.1, 0.3 * o.v); } }, // three quick knocks, rising: it has stopped turning, get off the line
+    scramRam(d, t, o) { slam(d, t, 0.8 * o.v); boom(d, t, { f0: 150, f1: 38, dur: 0.6, gain: 1.05 * o.v }); metal(d, t, 96, 0.7, 0.4 * o.v); crunch(d, t, 0.35, 0.8 * o.v, 2000); },
+    scramArm(d, t, o) { crunch(d, t, 0.4, 0.9 * o.v, 2300); boom(d, t, { f0: 160, f1: 46, dur: 0.5, gain: 1.0 * o.v }); for (let i = 0; i < 5; i++) metal(d, t + 0.03 + i * 0.05, 190 - 18 * i, 0.3, 0.24 * o.v); debris(d, t + 0.06, 12, 0.8, 0.6 * o.v, 1300); }, // two arms are torn off
+    scramFire(d, t, o) { boom(d, t, { f0: 138, f1: 42, dur: 0.6, gain: 1.1 * o.v }); crunch(d, t, 0.25, 0.7 * o.v, 2400); },
+    scramBurn(d, t, o) { buzz(d, t, { f0: 104, f1: 98, rate0: 58, rate1: 58, dur: 0.3, gain: 0.95 * o.v, q: 1.6, attack: 0.05 }); rumble(d, t, { pink: true, type: 'bandpass', q: 0.8, lp0: 1100, lp1: 900, dur: 0.28, gain: 0.45 * o.v, attack: 0.05 }); boom(d, t, { f0: 52, f1: 50, dur: 0.28, gain: 0.45 * o.v, attack: 0.05 }); },
+    scramBite(d, t) { boom(d, t, { f0: 134, f1: 50, dur: 0.26, gain: 0.9 }); rumble(d, t, { white: true, type: 'bandpass', q: 1.5, lp0: 2100, lp1: 600, dur: 0.16, gain: 0.7 }); },
+    scramDie(d, t, o) { slam(d, t, 0.8 * o.v); boom(d, t, { f0: 126, f1: 26, dur: 1.3, gain: 1.15 * o.v, big: true }); boom(d, t + 0.18, { f0: 104, f1: 24, dur: 1.2, gain: 0.8 * o.v, big: true }); crunch(d, t, 0.6, 0.85 * o.v, 2300); for (let i = 0; i < 7; i++) metal(d, t + 0.05 + i * 0.06, 150 - 11 * i, 0.3, 0.2 * o.v); debris(d, t + 0.1, 18, 1.1, 0.6 * o.v, 1200); },
     // ---- the game ----
     cleared(d, t) { rumble(d, t, { lp0: 90, lp1: 700, dur: 0.1, gain: 0.9, attack: 0.45, shape: 3 }); boom(d, t + 0.45, { f0: 62, f1: 34, dur: 1.6, gain: 1.1 }); boom(d, t + 0.45, { f0: 93, f1: 51, dur: 1.2, gain: 0.5, body: 0 });
       note(d, t + 0.45, 124, 0.9, 0.2); note(d, t + 0.45, 186, 0.9, 0.14); },
@@ -291,32 +546,39 @@
     life(d, t) { boom(d, t, { f0: 98, f1: 49, dur: 0.6, gain: 0.8 }); note(d, t, 196, 0.2, 0.2); note(d, t + 0.14, 294, 0.2, 0.2); note(d, t + 0.28, 392, 0.4, 0.2); }, // an extra ship
     over(d, t) { boom(d, t, { f0: 60, f1: 15, dur: 3.2, gain: 1.3 }); rumble(d, t, { lp0: 700, lp1: 40, dur: 3.0, gain: 1.2, roll: 0.5, attack: 0.1 }); note(d, t + 0.2, 98, 1.6, 0.2); note(d, t + 0.2, 92.5, 1.6, 0.2); }, // game over
   };
-  const ROOM = { kilnArrive: 0.6, ventBreak: 0.4, kilnDie: 0.8, courierDie: 0.35, lance: 0.5, scatter: 0.3, rock: 0.3, blastFire: 0.3, blastOut: 0.5, blastIn: 0.8, die: 0.35, boltHit: 0.45, dead: 0.7, over: 0.8, cleared: 0.6, wave: 0.5, pickup: 0.3, life: 0.4, fold: 0.25, clang: 0.3, thud: 0.25, pack: 0.35, boltBurst: 0.3, boltFire: 0.25, hull: 0.3 };
-  const GAP = { ignite: 0.3, ore: 0.035, rock: 0.03, bump: 0.12, thud: 0.05, shield: 0.06, die: 0.04, chirp: 0.1, boltBurst: 0.05, laserOn: 0.25 }; // shortest time between two of the same sound
+  const ROOM = { thunder: 0.7, shieldBurst: 0.45, swing: 0.5, flip: 0.25, arc: 0.3, pikeCaught: 0.4, pikeTug: 0.2, postSmash: 0.6, dredgeCome: 0.8, dredgeHum: 0.4, dredgeEat: 0.4, dredgeWarn: 0.6, dredgeOpen: 0.7, podHit: 0.4, podBreak: 0.8, bayThrow: 0.5, cellBreak: 0.5, dredgeDie: 0.9, riderCome: 0.6, plateOff: 0.45, joustLost: 0.4, riderDie: 0.8, stillIn: 0.4, stillHum: 0.4, stillDie: 0.6, limpTear: 0.25, limpDie: 0.25, reefPeel: 0.35, backdraft: 0.45, sledge: 0.5, haulOut: 0.35, shellForge: 0.45, gunsmith: 0.35, undertow: 0.5, smoulBreak: 0.4, press: 0.3, ingot: 0.3, cairnCome: 0.7, cairnPull: 0.5, cairnKnock: 0.3, cairnClench: 0.4, cairnThrow: 0.7, cairnRun: 0.5, cairnSeam: 0.6, cairnDie: 0.9, scramCome: 0.6, scramRam: 0.35, scramArm: 0.4, scramJet: 0.35, scramStop: 0.3, scramFire: 0.4, scramDie: 0.7, lodeBreak: 0.8, lodeHum: 0.5, drumHit: 0.4, vaultCrack: 0.5, vaultOpen: 0.7, vaultKnock: 0.4, domeFall: 0.4, bollardDie: 0.5, sinkEat: 0.6, sinkHum: 0.4, harkHowl: 0.8, harkClank: 0.2, harkIn: 0.5, harkSafe: 0.5, harkerDie: 0.4, packLead: 0.4, convoyCome: 0.6, convoyGo: 0.5, pikeGo: 0.35, pikeStick: 0.4, pikeDie: 0.3, threadDie: 0.35, hark: 0.35, kilnArrive: 0.6, ventBreak: 0.4, kilnDie: 0.8, courierDie: 0.35, lance: 0.5, scatter: 0.3, rock: 0.3, blastFire: 0.3, blastOut: 0.5, blastIn: 0.8, die: 0.35, boltHit: 0.45, dead: 0.7, over: 0.8, cleared: 0.6, wave: 0.5, pickup: 0.3, life: 0.4, fold: 0.25, clang: 0.3, thud: 0.25, pack: 0.35, boltBurst: 0.3, boltFire: 0.25, hull: 0.3 };
+  const GAP = { shaveKick: 0.08, arc: 0.06, pinReady: 0.3, lodePull: 0.15, pikeTug: 0.1, pikeCall: 0.6, limpCoil: 0.12, limpLeap: 0.08, streamIn: 0.8, streamOut: 0.8, houndTumble: 0.12, harkClank: 0.12, harkIn: 0.6, harkSafe: 0.6, dredgeHum: 0.6, dredgeEat: 0.12, podHit: 0.1, riderRun: 0.8, plateOff: 0.1, stillHum: 0.5, limpBite: 0.06, limpDie: 0.05, reefPeel: 0.06, softBurst: 0.05, ploughGrit: 0.07, sledgeCrack: 0.04, cleanBreak: 0.05, swipe: 0.05, swipeOut: 0.5, laneIn: 0.4, laneRam: 0.05, ringShot: 0.1, rollUp: 0.05, smithTick: 0.05, smoulder: 0.05, cairnKnock: 0.06, cairnPull: 0.5, scramBurn: 0.15, scramStop: 0.08, fireRoar: 0.3, drumHit: 0.05, drumRoll: 0.2, vaultKnock: 0.15, lodeHum: 0.5, sinkHum: 0.4, sinkEat: 0.1, domeFall: 0.1, hark: 0.08, threadHum: 0.14, harkShut: 0.2, ignite: 0.3, ore: 0.035, rock: 0.03, bump: 0.12, thud: 0.05, shield: 0.06, die: 0.04, chirp: 0.1, boltBurst: 0.05, laserOn: 0.25 }; // shortest time between two of the same sound
 
   // ---- variants: other takes on a sound, to choose between (see soundvariants.js and sounds.html). The standard
   //      sound of each name is the one in S above; a variant replaces it only when it is picked. ----
-  const VARIANTS = {}, KIT = { get ac() { return ac; }, get white() { return white; }, get pink() { return pink; }, get brown() { return brown; }, get grit() { return grit; }, get gritLoud() { return gritLoud; },
+  const VARIANTS = {}, OWN = {}, LOOPS = []; // OWN: sounds that come with a file of their own, see add: { must: never left out when much is playing }
+  // detail: 1, or less when much is playing. steady: what a loop weighs that sounds all the time
+  const KIT = { get mk() { return mk; }, to, get detail() { return detail; }, steady(w, n) { steady = [w, n]; }, lighter(w) { if (cur) cur.w -= w; }, get beast() { return beast; }, voice: voiceOn, get verb() { return verb; }, get ac() { return ac; }, get white() { return white; }, get pink() { return pink; }, get brown() { return brown; }, get grit() { return grit; }, get gritLoud() { return gritLoud; },
     boom, rumble, debris, buzz, metal, note, slam, crunch, track, std(name, d, t, o) { S[name](d, t, o); } };
   let picks = Object.assign({}, (window.THRUST_DEFAULTS || {}).sounds); try { Object.assign(picks, JSON.parse(localStorage.getItem('thrust.sound.picks.v2') || '{}')); } catch (e) {} // 'a' = the original sound
+  const LEAD = 0.015;
   function play(name, o) {
-    if (!ac || ac.state !== 'running' || muted || !S[name]) return; // a name with only variants and no standard sound is not played: add a standard one to S first
+    if (!ac || !live || ac.state !== 'running' || !S[name]) return; // a name with only variants and no standard sound is not played: add a standard one to S first
     o = o || {}; if (o.v === undefined) o.v = 1;
     if (o.v <= 0.02) return;
-    const t = ac.currentTime, key = name + (o.size || '');
-    if (GAP[name] && t - (lastAt[key] || -9) < GAP[name]) return;
-    if (voiceCount() > 70 && name !== 'blastIn' && name !== 'blastOut' && name !== 'boltHit' && name !== 'lance' && name !== 'scatter' && name !== 'blastFire') return; // never bury the important ones
+    const now = ac.currentTime, own = OWN[name], t = own ? now + LEAD : now, key = name + (o.size || ''); // the Sleeper's are ten times the size of the others, and Safari lets the clock run on while one is put together: without a little time ahead its first blow would begin in the middle, with a click
+    if (GAP[name] && t - (lastAt[key] === undefined ? -9 : lastAt[key]) < GAP[name]) return;
+    if (voiceCount() > 70 && !(own && own.must) && !LOUD.has(name)) { H.drop++; return; } // never bury the important ones
+    const keep = own ? own.must : LOUD.has(name) ? 3 : 0, need = weighs[name] || (own ? 300 : 60); if (!room(need, !!own, keep) && (keep < 3 || loadNow()[1] && loadNow()[0] + need > MOST * 1.1)) { H.drop++; return; }
+    { const [, mine] = loadNow(); detail = own && (strain || mine + need > OWNMOST * 0.8) ? 0.5 : 1; } // when it gets full the Sleeper's sounds are made of fewer parts, see KIT.detail
     lastAt[key] = t;
-    const d = outlet({ pan: o.pan, room: ROOM[name] || 0, loud: name === 'blastOut' || name === 'blastIn' || name === 'blastFire' });
+    cur = { name, t, end: t, w: 0, n: 0, src: [], out: null, v: Math.min(1.5, o.v), own: !!own, keep: +keep };
+    const d = outlet({ pan: o.pan, room: ROOM[name] || 0, loud: name === 'blastOut' || name === 'blastIn' || name === 'blastFire', beast: !!OWN[name] });
     const alt = picks[name] && VARIANTS[name] && VARIANTS[name].find(v => v.id === picks[name]); // the owner's pick for this sound, if it is not the standard one
     try { if (alt) alt.play(d, t, o, KIT); else S[name](d, t, o); } catch (e) { lastError = name + ': ' + e.message; /* a sound must never stop the game */ }
+    if (detail === 1) weighs[name] = Math.max(cur.w, (weighs[name] || 0) * 0.9); { const g = cur; cur = null; groups.push(g); if (g.w > need) room(0, g.own, keep, g); loadNow(); } // the first time it may weigh more than was thought: then others make room before it is heard
   }
 
   // ---- the engine: several to choose from (see sounds.html). Each is built once, runs all the time, and is only
   //      turned up and down. build() returns set(L, t): L is thrust from 0 to 1. ----
   const mk = {
-    noise(buf, rate, at) { const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; n.playbackRate.value = rate || 1; n.start(ac.currentTime, at || Math.random() * 2); return n; },
-    osc(type, f) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.start(ac.currentTime); return o; },
+    noise(buf, rate, at) { const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; n.playbackRate.value = rate || 1; n.start(ac.currentTime, at || Math.random() * 2); endless.push(n); return n; },
+    osc(type, f) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.start(ac.currentTime); endless.push(o); return o; },
     gain(v) { const g = ac.createGain(); g.gain.value = v; return g; },
     filt(type, f, q) { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q || 0.7; return b; },
     drive(k) { const sh = ac.createWaveShaper(), cv = new Float32Array(512); for (let i = 0; i < 512; i++) cv[i] = Math.tanh(k * (i / 255.5 - 1)); sh.curve = cv; return sh; },
@@ -329,40 +591,40 @@
       for (const f of [82.41, 82.9, 123.47]) mk.osc('sawtooth', f).connect(tone);
       tone.connect(mix); const sk = mk.shake(rough.gain, 38, 8); mk.chain(mk.noise(pink), nb, rough, mix, mk.drive(3.5), ef, eg, bus);
       const xf = mk.filt('bandpass', 1200, 0.8), xg = mk.gain(0); mk.chain(mk.noise(pink), xf, xg, bus);
-      return { set(L, t) { nb.frequency.setTargetAtTime(300 + 700 * L, t, 0.08); ef.frequency.setTargetAtTime(700 + 2600 * L * L, t, 0.06); mix.gain.setTargetAtTime(0.5 + 0.9 * L, t, 0.06);
-        sk.sl.frequency.setTargetAtTime(24 + 50 * L, t, 0.1); sk.sg.gain.setTargetAtTime(7 + 7 * L, t, 0.1); eg.gain.setTargetAtTime(L > 0 ? 0.05 + 0.1 * L : 0, t, 0.05);
-        xf.frequency.setTargetAtTime(900 + 1500 * L, t, 0.08); xg.gain.setTargetAtTime(0.1 * L * L * L, t, 0.06); } }; } },
+      return { set(L, t) { to(nb.frequency, 300 + 700 * L, t, 0.08); to(ef.frequency, 700 + 2600 * L * L, t, 0.06); to(mix.gain, 0.5 + 0.9 * L, t, 0.06);
+        to(sk.sl.frequency, 24 + 50 * L, t, 0.1); to(sk.sg.gain, 7 + 7 * L, t, 0.1); to(eg.gain, L > 0 ? 0.05 + 0.1 * L : 0, t, 0.05);
+        to(xf.frequency, 900 + 1500 * L, t, 0.08); to(xg.gain, 0.1 * L * L * L, t, 0.06); } }; } },
     rumble: { name: 'Deep rumble', text: 'A heavy, steady low drone with a soft thump when it lights. No hiss. The bassiest one.', kick: 0.8, build() {
       const eg = mk.gain(0), lf = mk.filt('lowpass', 160, 0.9), ng = mk.gain(1.6), tone = mk.gain(0.5), tf = mk.filt('lowpass', 500, 0.6), tg = mk.gain(0.5);
       mk.chain(mk.noise(brown), lf, ng, eg); mk.shake(ng.gain, 7, 5);
       for (const f of [41.2, 55, 82.65]) mk.osc('sawtooth', f).connect(tone);
       mk.chain(tone, mk.drive(4), tf, tg, eg); eg.connect(bus);
-      return { set(L, t) { lf.frequency.setTargetAtTime(130 + 300 * L, t, 0.1); tf.frequency.setTargetAtTime(350 + 1100 * L, t, 0.1); tone.gain.setTargetAtTime(0.35 + 0.5 * L, t, 0.1);
-        eg.gain.setTargetAtTime(L > 0 ? 0.075 + 0.10 * L : 0, t, 0.07); } }; } },
+      return { set(L, t) { to(lf.frequency, 130 + 300 * L, t, 0.1); to(tf.frequency, 350 + 1100 * L, t, 0.1); to(tone.gain, 0.35 + 0.5 * L, t, 0.1);
+        to(eg.gain, L > 0 ? 0.075 + 0.10 * L : 0, t, 0.07); } }; } },
     turbine: { name: 'Turbine', text: 'A jet engine: a whine that spools up and down with a breath of air behind it.', build() {
       const eg = mk.gain(0), bp = mk.filt('bandpass', 400, 2.2), wg = mk.gain(0.5), a = mk.osc('sawtooth', 180), b = mk.osc('sawtooth', 182), c = mk.osc('square', 363);
       a.connect(wg); b.connect(wg); const cg = mk.gain(0.25); c.connect(cg); cg.connect(wg); mk.chain(wg, bp, eg);
       const hf = mk.filt('highpass', 2400), hg = mk.gain(0); mk.chain(mk.noise(white), hf, hg, eg);
       const mf = mk.filt('bandpass', 520, 0.6), mg = mk.gain(0.5); mk.chain(mk.noise(pink), mf, mg, eg); eg.connect(bus);
       return { set(L, t) { const f = 170 + 250 * L; // the whine is slow to follow the stick, like a rotor with weight
-        a.frequency.setTargetAtTime(f, t, 0.45); b.frequency.setTargetAtTime(f * 1.012, t, 0.45); c.frequency.setTargetAtTime(f * 2.02, t, 0.45); bp.frequency.setTargetAtTime(f * 2.2, t, 0.45);
-        hg.gain.setTargetAtTime(0.15 + 0.5 * L, t, 0.1); mf.frequency.setTargetAtTime(400 + 500 * L, t, 0.1); eg.gain.setTargetAtTime(L > 0 ? 0.07 + 0.09 * L : 0, t, 0.12); } }; } },
+        to(a.frequency, f, t, 0.45); to(b.frequency, f * 1.012, t, 0.45); to(c.frequency, f * 2.02, t, 0.45); to(bp.frequency, f * 2.2, t, 0.45);
+        to(hg.gain, 0.15 + 0.5 * L, t, 0.1); to(mf.frequency, 400 + 500 * L, t, 0.1); to(eg.gain, L > 0 ? 0.07 + 0.09 * L : 0, t, 0.12); } }; } },
     hum: { name: 'Ion hum', text: 'A clean electric hum that brightens with thrust. Smooth and easy on the ears over a long run.', build() {
       const eg = mk.gain(0), mix = mk.gain(0.6), lp = mk.filt('lowpass', 500, 0.8), trem = mk.gain(0.85), lfo = mk.osc('sine', 6.5), lg = mk.gain(0.15);
       for (const [ty, f, v] of [['sine', 55, 1], ['triangle', 110, 0.6], ['triangle', 110.8, 0.6], ['sine', 164.8, 0.35], ['sawtooth', 220.6, 0.12]]) { const g = mk.gain(v); mk.osc(ty, f).connect(g); g.connect(mix); }
       lfo.connect(lg); lg.connect(trem.gain); mk.chain(mix, mk.drive(2.2), lp, trem, eg);
       const af = mk.filt('bandpass', 2000, 1), ag = mk.gain(0); mk.chain(mk.noise(pink), af, ag, eg); eg.connect(bus);
-      return { set(L, t) { lp.frequency.setTargetAtTime(350 + 1500 * L, t, 0.12); mix.gain.setTargetAtTime(0.45 + 0.6 * L, t, 0.1); lfo.frequency.setTargetAtTime(5 + 6 * L, t, 0.2);
-        ag.gain.setTargetAtTime(0.25 * L, t, 0.1); eg.gain.setTargetAtTime(L > 0 ? 0.055 + 0.066 * L : 0, t, 0.09); } }; } },
+      return { set(L, t) { to(lp.frequency, 350 + 1500 * L, t, 0.12); to(mix.gain, 0.45 + 0.6 * L, t, 0.1); to(lfo.frequency, 5 + 6 * L, t, 0.2);
+        to(ag.gain, 0.25 * L, t, 0.1); to(eg.gain, L > 0 ? 0.055 + 0.066 * L : 0, t, 0.09); } }; } },
     torch: { name: 'Blowtorch', text: 'A throaty, fluttering burn, like an afterburner. The dirtiest one.', kick: 0.6, build() {
       const eg = mk.gain(0), f1 = mk.filt('bandpass', 180, 5), f2 = mk.filt('bandpass', 450, 3), sum = mk.gain(3), fl = mk.gain(0.6), lp = mk.filt('lowpass', 1500, 0.6), src = mk.noise(pink);
       src.connect(f1); src.connect(f2); f1.connect(sum); const g2 = mk.gain(0.6); f2.connect(g2); g2.connect(sum);
       const sk = mk.shake(fl.gain, 70, 6); mk.chain(sum, fl, mk.drive(8), lp, eg, bus);
-      return { set(L, t) { f1.frequency.setTargetAtTime(150 + 150 * L, t, 0.08); f2.frequency.setTargetAtTime(380 + 380 * L, t, 0.08); sum.gain.setTargetAtTime(2 + 4 * L, t, 0.08);
-        sk.sl.frequency.setTargetAtTime(45 + 60 * L, t, 0.1); lp.frequency.setTargetAtTime(1000 + 2200 * L, t, 0.08); eg.gain.setTargetAtTime(L > 0 ? 0.05 + 0.07 * L : 0, t, 0.05); } }; } },
+      return { set(L, t) { to(f1.frequency, 150 + 150 * L, t, 0.08); to(f2.frequency, 380 + 380 * L, t, 0.08); to(sum.gain, 2 + 4 * L, t, 0.08);
+        to(sk.sl.frequency, 45 + 60 * L, t, 0.1); to(lp.frequency, 1000 + 2200 * L, t, 0.08); to(eg.gain, L > 0 ? 0.05 + 0.07 * L : 0, t, 0.05); } }; } },
     quiet: { name: 'Nearly silent', text: 'A soft thump when the engine lights, then only a faint low breath. For when the engine should stay out of the way.', kick: 1, build() {
       const eg = mk.gain(0), lf = mk.filt('lowpass', 220, 0.8); mk.chain(mk.noise(brown), lf, eg, bus);
-      return { set(L, t) { lf.frequency.setTargetAtTime(160 + 200 * L, t, 0.1); eg.gain.setTargetAtTime(L > 0 ? 0.08 + 0.16 * L : 0, t, 0.08); } }; } },
+      return { set(L, t) { to(lf.frequency, 160 + 200 * L, t, 0.1); to(eg.gain, L > 0 ? 0.08 + 0.16 * L : 0, t, 0.08); } }; } },
   };
   function useEngine(id) {
     if (!ENGINES[id]) id = 'quiet';
@@ -377,45 +639,65 @@
   function startLoops() {
     const t = ac.currentTime;
     useEngine(engId);
+    { const a = mk.osc('sawtooth', 220), b = mk.osc('triangle', 330), lp = mk.filt('lowpass', 700, 1.2), hot = mk.gain(0), calm = mk.gain(0); a.connect(lp); b.connect(lp); mk.chain(lp, hot, bus);
+      mk.osc('sine', 220).connect(calm); mk.osc('sine', 330.6).connect(calm); calm.connect(bus); ear = { a, b, lp, hot, calm }; }
+    { const f1 = mk.filt('bandpass', 420, 0.9), f2 = mk.filt('bandpass', 900, 1.6), g = mk.gain(0), g2 = mk.gain(0.5), src = mk.noise(pink); src.connect(f1); src.connect(f2); f1.connect(g); f2.connect(g2); g2.connect(g); g.connect(bus); wind = { f1, f2, g }; } // in the Slipstream, see frame() // inside a Harker's ring, see frame()
     // The laser: the ion hum (the owner's pick). A clean electric hum while the beam is on, quiet in empty space;
     // on a rock or an enemy it is louder, brighter, and its flutter quickens.
-    { const lg = mk.gain(0), mix = mk.gain(0.6), lp = mk.filt('lowpass', 500, 0.8), trem = mk.gain(0.85), lfo = mk.osc('sine', 6.5), tg = mk.gain(0.15);
-      for (const [ty, f, v] of [['sine', 98, 1], ['triangle', 196, 0.6], ['triangle', 197.4, 0.6], ['sine', 294, 0.35], ['sawtooth', 392.9, 0.14]]) { const g = mk.gain(v); mk.osc(ty, f).connect(g); g.connect(mix); }
+    { const tones = [], lg = mk.gain(0), mix = mk.gain(0.6), lp = mk.filt('lowpass', 500, 0.8), trem = mk.gain(0.85), lfo = mk.osc('sine', 6.5), tg = mk.gain(0.15);
+      for (const [ty, f, v] of [['sine', 98, 1], ['triangle', 196, 0.6], ['triangle', 197.4, 0.6], ['sine', 294, 0.35], ['sawtooth', 392.9, 0.14]]) { const g = mk.gain(v), o = mk.osc(ty, f); tones.push(o); o.connect(g); g.connect(mix); }
       lfo.connect(tg); tg.connect(trem.gain); mk.chain(mix, mk.drive(2.2), lp, trem, lg, bus);
-      las = { lg, mix, lp, lfo, tg }; }
+      las = { lg, mix, lp, lfo, tg, tones, low: false }; }
   }
   function frame(s) {
-    if (!ac || ac.state !== 'running') return;
-    const t = ac.currentTime, on = !s.paused && !muted, L = on ? s.thrust : 0;
+    try { guard(); } catch (e) { lastError = 'guard: ' + e.message; } if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime, on = !s.paused && !muted, L = on ? s.thrust : 0, key = '' + on + (L > 0) + !!(on && s.laser) + !!s.hit + !!s.weak + !!s.wide + !!s.ear + !!(s.ear && s.ear.howl) + !!s.wind;
+    if (key === frameKey && t - frameT < 0.03 && t >= frameT) return; frameKey = key; frameT = t; // thirty times a second however fast the screen is, and at once when something is switched
+    H.v = Math.max(H.v, voiceCount()); loadNow();
+    if (ear) { // the noise meter, heard: its pitch is how full it is, going up and coming down. Harsh while the engine burns, a soft fifth while it is silent
+      const q = on && !(s.ear && s.ear.howl) ? s.ear : null, k = q ? q.ear : 0, h = q ? Math.min(1, q.heard) : 0, f = 220 * Math.pow(2, 1.6 * k);
+      to(ear.a.frequency, f, t, 0.03); to(ear.b.frequency, f * 1.498, t, 0.03); to(ear.lp.frequency, 700 + 1500 * k, t, 0.05);
+      to(ear.hot.gain, q ? 0.13 * h * (0.45 + 0.55 * k) + 0.035 * k * (1 - h) : 0, t, 0.04); to(ear.calm.gain, q ? 0.03 * (1 - h) * (1 - k) : 0, t, 0.12); }
+    if (wind) { const w = on ? s.wind : null, k = w ? w.k : 0, v = w ? w.v : 0; to(wind.g.gain, 0.5 * k * (0.45 + 0.55 * v), t, 0.12); to(wind.f1.frequency, 300 + 420 * v, t, 0.15); to(wind.f2.frequency, 700 + 900 * v, t, 0.15); } // a rush of water that rises with the speed
     if (eng) { eng.set(L, t); if (L > 0 && wasThrust <= 0 && ENGINES[engId].kick) play('ignite', { v: ENGINES[engId].kick }); }
     wasThrust = L;
+    for (const f of LOOPS) { try { f(on, t, KIT); } catch (e) { lastError = 'loop: ' + e.message; } }
     const firing = on && s.laser, q = s.q === undefined ? 1 : s.q;
     if (firing && !wasFiring) play('laserOn');
     wasFiring = firing;
     const cut = firing && s.hit;
-    las.lg.gain.setTargetAtTime(!firing ? 0 : cut ? (s.weak ? 0.06 : 0.09) : 0.025, t, 0.04);
-    las.lp.frequency.setTargetAtTime(cut ? (s.weak ? 900 : 1500 + 700 * q) : 450, t, 0.06);
-    las.mix.gain.setTargetAtTime(cut ? 1.1 : 0.5, t, 0.06);
-    las.lfo.frequency.setTargetAtTime(cut ? 13 : 6, t, 0.08); las.tg.gain.setTargetAtTime(cut ? 0.3 : 0.12, t, 0.08);
+    if (las.low !== !!s.wide) { las.low = !!s.wide; for (const o of las.tones) to(o.detune, las.low ? -702 : 0, t, 0.05); } // Wide Cut: a third lower
+    to(las.lg.gain, !firing ? 0 : cut ? (s.weak ? 0.06 : 0.09) : 0.025, t, 0.04);
+    to(las.lp.frequency, cut ? (s.weak ? 900 : 1500 + 700 * q) : 450, t, 0.06);
+    to(las.mix.gain, cut ? 1.1 : 0.5, t, 0.06);
+    to(las.lfo.frequency, cut ? 13 : 6, t, 0.08); to(las.tg.gain, cut ? 0.3 : 0.12, t, 0.08);
   }
 
   window.THRUST_SOUND = {
     unlock() { // any state but running: Safari also has 'interrupted', after a call or a switch to another app
       try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {} // iPad and iPhone: play even when the device is set to silent, as games do
-      if (init() && ac.state !== 'running' && !hushed) { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); } },
+      if (init()) settle('touch'); },
     play, frame,
     engines: Object.keys(ENGINES).map(id => ({ id, name: ENGINES[id].name, text: ENGINES[id].text })), setEngine: useEngine, get engine() { return engId; },
     context() { return ac && ac.state === 'running' ? ac : null; },
     // Stops the audio clock itself while the game is paused or the page is out of sight, so nothing (effects, engine,
     // music) can keep sounding from a tab nobody is looking at. Started again when play resumes.
-    hush(on) { hushed = !!on; if (!ac) return; if (on && ac.state === 'running') ac.suspend(); else if (!on && ac.state !== 'running') { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); } }, musicDest() { return musicIn; }, // for music.js
-    setVolume(v) { vol = Math.max(0, Math.min(1, v)); if (ac && !muted) master.gain.setTargetAtTime(vol, ac.currentTime, 0.05); },
-    setMuted(m) { muted = !!m; if (ac) master.gain.setTargetAtTime(muted ? 0 : vol, ac.currentTime, 0.03); },
+    hush(on, why) { hushed = !!on; settle(why || 'pause'); }, musicDest() { return musicIn; }, music, to, get gen() { return gen; }, // for music.js. gen: goes up with every new mix, and whatever sounds all the time has to be built into it again
+    setVolume(v) { const was = vol; vol = Math.max(0, Math.min(1, v)); if (!was !== !vol) { diary('volume ' + Math.round(vol * 100)); if (!vol) silent = true; settle('volume'); } else if (live && ac.state === 'running') to(master.gain, vol, ac.currentTime, 0.05); },
+    setMuted(m) { if (muted === !!m) return; muted = !!m; diary(muted ? 'muted' : 'not muted'); if (muted) silent = true; settle('M key'); },
+    restart() { if (ac) { restart('asked for', touching()); if (live) resume(); } },
+    // how the sound is doing. report: since the last report, for the recording. health: one line, all of it
+    report() { const h = H; for (const k in T) if (k !== 'log') T[k] = ['v', 'n', 'w', 'gap', 'mu'].includes(k) ? Math.max(T[k], h[k]) : T[k] + h[k]; H = blank(); const o = { st: ac ? ac.state : 'none', sr: ac ? ac.sampleRate : 0, v: h.v, n: h.n, w: Math.round(h.w), or: h.orders }; for (const [k, v] of [['mu', Math.round(h.mu)], ['thin', h.thin], ['drop', h.drop], ['cut', h.cut], ['bad', h.bad], ['re', h.starts], ['late', Math.round(h.late * 1000)], ['gap', Math.round(h.gap * 1000)], ['strain', strain], ['log', h.log.length ? h.log : 0], ['err', lastError]]) if (v) o[k] = v; return o; },
+    health() { const q = k => T[k] + H[k], m = k => Math.max(T[k], H[k]); return (ac ? ac.state + ', ' + ac.sampleRate + ' Hz' : 'not started') + (live ? '' : ', switched off') + ' | now ' + (ac ? voiceCount() + ' voices, weight ' + Math.round(loadNow()[0]) : '-') + ' | peak ' + m('v') + ' voices, ' + m('n') + ' nodes, weight ' + Math.round(m('w')) + ' of ' + MOST + ' | music ' + Math.round(m('mu')) + (q('thin') ? ', ' + q('thin') + ' s with fewer parts' : '') + ' | left out ' + q('drop') + ', cut short ' + q('cut') + ' | bad values ' + q('bad') + ', restarts ' + q('starts') + ' | fell behind ' + Math.round(q('late') * 1000) + ' ms, at most ' + Math.round(m('gap') * 1000) + ' at once' + (lastError ? ' | ' + lastError : ''); },
     get muted() { return muted; }, get running() { return !!ac && ac.state === 'running'; }, get voices() { return voiceCount(); },
     // variants: [{ id, name, text, play(d, t, o, kit) }]. d: where the sound goes; t: start time; o: the game's values; kit: the helpers above.
     addVariants(name, list) { VARIANTS[name] = (VARIANTS[name] || []).concat(list); }, variantsOf(name) { return (VARIANTS[name] || []).map(v => ({ id: v.id, name: v.name, text: v.text })); },
     setPick(name, id) { picks[name] = id || 'a'; try { localStorage.setItem('thrust.sound.picks.v2', JSON.stringify(picks)); } catch (e) {} }, get picks() { return Object.assign({}, picks); },
-    names: Object.keys(S), get lastError() { return lastError; },
+    // A family of sounds in a file of its own: table { name(d, t, o, kit) }, room and gap as above, must: a list of names that are played however much is sounding, warn: those of them that are the last to give way. They go through the way of the Sleeper.
+    add(table, room, gap, must, warn) { for (const n in table) { S[n] = (d, t, o) => table[n](d, t, o, KIT); OWN[n] = { must: (warn || []).includes(n) ? 2 : must.includes(n) ? 1 : 0 }; } Object.assign(ROOM, room); Object.assign(GAP, gap); },
+    addLoop(f) { LOOPS.push(f); }, // f(on, t, kit), once per drawn frame: for what sounds all the time
+    hold(sound, music) { if (!ac) return; const t = ac.currentTime; for (const [p, v] of [[held.gain, sound], [musicHeld.gain, music]]) to(p, v, t, v < (p.said === undefined ? 1 : p.said) ? 0.07 : 0.3); }, // silence on order: how much of the other sounds and of the music may be heard, 0 to 1
+    get names() { return Object.keys(S); }, get lastError() { return lastError; },
     level() { if (!meter) return 0; const b = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(b); let m = 0; for (const v of b) m = Math.max(m, Math.abs(v)); return m; },
     // for tests: share of the output's energy in bands (below 120 Hz, 120 to 300, 300 to 1000, above 1000)
     bands() { if (!meter) return null; const b = new Float32Array(meter.frequencyBinCount); meter.getFloatFrequencyData(b); const hz = ac.sampleRate / meter.fftSize, o = [0, 0, 0, 0];

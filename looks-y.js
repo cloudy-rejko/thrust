@@ -124,11 +124,12 @@
     ctx.lineCap = 'round';
     ctx.setLineDash([]);
 
+    var fk = 1 + 0.3 * num(d.focus, 0);                 // Focus: a thicker core
     var bodyRGB = tn(weak ? '255,120,45' : '255,' + mix(176, 214, od) + ',' + mix(84, 150, od));
-    var coreRGB = tn(weak ? '255,205,150' : '255,' + mix(244, 253, od) + ',' + mix(222, 244, od));
+    var coreRGB = d.hot && !weak ? '255,255,255' : tn(weak ? '255,205,150' : '255,' + mix(244, 253, od) + ',' + mix(222, 244, od));
 
     // Soft bloom so the beam has body, not just an edge. Swells with overdrive.
-    if (!weak) {
+    if (!weak && !d.sheath) {
       barGlow(ctx, env, tn('255,150,60'), (x0 + hx) / 2, (y0 + hy) / 2, a, mainLen * 1.04,
         (24 + 30 * od + (strong ? 10 : 0)) * breath, 0.2 + 0.4 * od + (strong ? 0.12 : 0));
     }
@@ -136,11 +137,11 @@
     ctx.lineWidth = 11 * wpw * breath;
     ctx.strokeStyle = beamGrad(ctx, x0, y0, hx, hy, tn('255,140,45'), (0.2 + 0.16 * od) * gate, 0.2 * gate * endA);
     line(ctx, x0, y0, hx, hy);
-    ctx.lineWidth = 4.2 * wpw;
+    ctx.lineWidth = 4.2 * wpw * fk;
     ctx.strokeStyle = beamGrad(ctx, x0, y0, hx, hy, bodyRGB, (0.5 + 0.2 * od) * gate, 0.5 * gate * endA);
     line(ctx, x0, y0, hx, hy);
     if (weak) { ctx.setLineDash([18 + 40 * env.hash(Math.floor(t * 30), 1, 4), 6 + 18 * env.hash(Math.floor(t * 30), 2, 4)]); ctx.lineDashOffset = -t * 300; }
-    var coreW = 1.9 * spw + 0.3 + 1.4 * od;
+    var coreW = (1.9 * spw + 0.3 + 1.4 * od) * fk * (d.hot && !weak ? 1.15 : 1);
     ctx.lineWidth = coreW;
     ctx.strokeStyle = beamGrad(ctx, x0, y0, hx, hy, coreRGB, gate, gate * endA);
     line(ctx, x0, y0, hx, hy);

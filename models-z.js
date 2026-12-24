@@ -85,6 +85,7 @@
     };
     return T;
   }
+  window.THRUST_KIT.tools = tools; // models-new.js builds with the same shapes
 
   const add = (name, title, text, build) => window.THRUST_KIT.add(name, { id: 'z', name: title, text, build });
 

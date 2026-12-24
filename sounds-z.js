@@ -308,7 +308,7 @@
   const SCALE = [0, 3, 5, 7, 10];
   add('ore', 'Endless climb', 'A bright little chink that steps up a scale with every piece and never runs out of room. Every fifth piece lands with extra weight.', (d, t, o, k) => {
     const n = Math.max(1, Math.round(o.n || 1)), i = n - 1, heat = Math.min(1, i / 24);
-    const f = 164.8 * Math.pow(2, SCALE[i % 5] / 12), centre = 430 * Math.pow(2, 0.7 * heat), len = 0.13 + 0.08 * heat;
+    const low = o.low ? 2 / 3 : 1, f = 164.8 * low * Math.pow(2, SCALE[i % 5] / 12), centre = 430 * low * Math.pow(2, 0.7 * heat), len = 0.13 + 0.08 * heat;
     const g = gain(k, 0);
     env(g.gain, t, 0.3 + 0.08 * heat, 0.002, len);
     g.connect(d);
