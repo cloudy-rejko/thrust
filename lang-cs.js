@@ -148,7 +148,7 @@ addLang('cs', 'Čeština', ',', {
   'cue.thread': 'JEDE PO TVÉ STOPĚ',
   'cue.thread.near': 'TĚSNĚ ZA TEBOU',
   'cue.thread.sub': 'vrať se, tref ho z boku',
-  'cue.heat': 'JEJÍ ŽÁR',
+  'cue.heat': 'BOSS\nPŘEHŘÁTÍ',
 
   // ---------- one line of advice at the ship, once a run ----------
   'tip.hush': 'V\u00a0kruhu vypni motor',
