@@ -45,7 +45,7 @@ function foeAside(e) { // rocks shoulder it aside
 }
 function dropRock(i) { logEvent({ k: 'gone', id: rocks[i].id }); rocks.splice(i, 1); }
 function foeOnScreen(e, margin) {
-  const s = Math.sqrt(W * H / (VIEW_W * VIEW_H)) * cam.zoom;
+  const s = Math.sqrt(W * H / (VIEW_W * VIEW_H)) * cam.zoom; // not viewBase(): enemies ask this before they strike, and that must be the same on a phone with its wider view
   return Math.abs(wrapDelta(e.x - ship.x - cam.ox, WORLD_W)) < W / 2 / s - margin && Math.abs(wrapDelta(e.y - ship.y - cam.oy, WORLD_H)) < H / 2 / s - margin;
 }
 function foeOre(x, y, vx, vy, n, value, color, speed, life) {
@@ -170,7 +170,7 @@ function noiseNow() {
   for (const e of enemies) if (e.kind === 'harker' && e.inside && (e.shut <= 0 || e.howl > 0.35)) { const ear = e.howl > 0.35 ? 1 : e.ear; if (!q || ear > q.ear) q = { ear, heard: e.heard, howl: e.howl > 0.35 }; }
   return q;
 }
-function noiseMeter(c) { const q = noiseNow(), view = W / (Math.sqrt(W * H / (VIEW_W * VIEW_H)) * cam.zoom); // view: how much of the world is as wide as the screen
+function noiseMeter(c) { const q = noiseNow(), view = W / (viewBase() * cam.zoom); // view: how much of the world is as wide as the screen
   if (q) { c.save(); WFX.noise(c, Object.assign({ x: ship.x, y: ship.y, burning: ship.level > 0 || ship.loud > 0 }, q), ENV); c.restore(); } if (HUSHTIP.t > 0) WFX.tip(c, { x: ship.x, y: ship.y - (q ? 124 : flowIn.k > 0.4 ? 148 : 78), text: tr(HUSHTIP.key), room: 0.8 * view, mid: ship.x + cam.ox, half: view / 2 - 14, a: Math.min(1, HUSHTIP.t / 0.4, (HUSHTIP.life - HUSHTIP.t) / 0.2) }, ENV); }
 
 // ---------- the pack leader: a Hound of 150 hit points ----------

@@ -60,6 +60,19 @@
   #menu label.chk { display: flex; gap: 10px; align-items: center; margin-top: 16px; color: #b9c6d6; }
   #menu label.chk input { width: 20px; height: 20px; }
   body.nodev #panel { display: none; }
+  body.small #pause { right: calc(4px + env(safe-area-inset-right, 0px)); top: calc(3px + env(safe-area-inset-top, 0px)); }
+  body.small #fs { top: calc(3px + env(safe-area-inset-top, 0px)); width: 32px; min-height: 28px; padding: 0; font-size: 0; }
+  body.small #fs > * { display: none !important; } body.small #fs::before { content: ""; position: absolute; left: 9px; top: 7px; width: 10px; height: 10px; border: 2px solid; clip-path: polygon(0 0, 35% 0, 35% 35%, 0 35%, 0 65%, 35% 65%, 35% 100%, 65% 100%, 65% 65%, 100% 65%, 100% 35%, 65% 35%, 65% 0, 100% 0, 100% 100%, 0 100%); }
+  html body.small.tall #menu.on { display: flex; flex-direction: column; } html body.small.tall #menu > h1 { order: -3; } html body.small.tall #menu > #mResume { order: -2; flex: none; } html body.small.tall #menu > * { flex-shrink: 0; width: auto; }
+  body.small:has(#menu.on) #pause, body.small:has(#menu.on) #fs { visibility: hidden; }
+  body.small #sndLost { top: calc(66px + env(safe-area-inset-top, 0px)); }
+  html body.small #menu { width: min(720px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 20px)); max-height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 8px); top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2); padding: 8px 16px 10px; }
+  html body.small #menu .row, html body.small #menu label.chk, html body.small #menu .snd, html body.small #menu .help { margin-top: 9px; } html body.small #menu .big { margin-top: 9px; padding: 0; min-height: 42px; }
+  html body.small:not(.tall) #menu.on { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.5fr) minmax(0, 0.5fr); column-gap: 14px; align-content: start; }
+  html body.small:not(.tall) #menu > * { grid-column: 2 / 4; min-width: 0; } html body.small:not(.tall) #menu > h1 { grid-column: 1 / 4; order: -3; margin: -6px 0 -8px; }
+  html body.small:not(.tall) #menu > #mWave { grid-column: 1; grid-row: 2 / span 9; margin-top: 9px; padding: 8px 12px; align-self: start; }
+  html body.small:not(.tall) #menu > #mResume { order: -2; } html body.small:not(.tall) #menu > div.row, html body.small:not(.tall) #menu > #mLang, html body.small:not(.tall) #menu > #mRestart { grid-column: auto; min-height: 42px; box-sizing: border-box; }
+  html body.small:not(.tall) #menu > #mRestart { order: -1; } html body.small:not(.tall) #menu > div.row { order: -2; } html body.small:not(.tall) #menu > #mLang { order: -1; align-items: center; }
   body.show #pause, body.show #panel, body.show #fs, body.show #tip { display: none !important; }
 </style>
 </head>
@@ -247,6 +260,24 @@ const DEVICE = (() => {
 })();
 const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
 let touchUI = DEVICE !== 'desktop';
+// ---------- small screens ----------
+// A phone whose screen is less than 500 points across its short side, held either way. Never an iPad and never a window on a PC: those are not phones, whatever their size. ?phone=off: as on a large screen.
+// Everything that is different on a small screen asks SMALL.on. How to add to it: "On a small screen" in design/build-handover.md
+const SMALL = { SIDE: 500, MORE: 1.17, on: false, tall: false, wide: 1, pause: 80 }; // tall: held upright. MORE: how much more of the world is seen across it. wide: the same with its limits, 1 on the large screens. pause: how wide the pause button is
+function fitSmall() { // after every change of the screen's size
+  const on = DEVICE === 'phone' && Math.min(W, H) < SMALL.SIDE && !/[?&]phone=off\b/.test(location.search), C = document.body.classList, turned = on !== SMALL.on; SMALL.on = on; SMALL.tall = on && H > W;
+  const far = H / (Math.sqrt(W * H / (VIEW_W * VIEW_H)) * (100 / P.viewScale) * (1 - P.zoomOut / 100)); SMALL.wide = on ? Math.min(SMALL.MORE, Math.max(1, 2600 / far)) : 1; // held upright the view is so high that it must not reach round the world (2880)
+  C.toggle('small', on); C.toggle('tall', SMALL.tall); if (on || turned) placeFull();
+}
+function placeFull() { // the button for full screen makes room when the other one has a longer word
+  const w = document.getElementById('pause').offsetWidth || 0; SMALL.pause = w || 80; document.getElementById('fs').style.right = 'calc(' + (SMALL.on ? 10 + SMALL.pause : Math.max(160, 87 + w)) + 'px + env(safe-area-inset-right, 0px))';
+}
+// CSS pixels for a unit of the world at zoom 1. The wider view of a small screen is there while the ship is slow and nearly gone at full speed, when the view is wide by itself: the ship would get too small, and new rocks come 1250 away
+const viewBase = () => { const s = Math.sqrt(W * H / (VIEW_W * VIEW_H)); return SMALL.on ? s / (1 + (SMALL.wide - 1) * (1 - 0.6 * clamp((1 - cam.zoom * P.viewScale / 100) / Math.max(0.01, P.zoomOut / 100), 0, 1))) : s; };
+function mapBox(UW, UH) { // where the minimap goes: bottom centre, or on a touch screen further left, clear of the buttons
+  if (SMALL.on) { const w = Math.min(132, UH * 0.38), h = w * WORLD_H / WORLD_W; return SMALL.tall ? [w, h, UW - w - 14, 122] : [w, h, Math.min(UW / 2 - w / 2, buttons().special.x - buttons().special.r - safeL - w - 14), UH - h - 4]; }
+  const w = Math.min(190, UH * 0.4), h = w * WORLD_H / WORLD_W; return [w, h, Math.min(UW / 2 - w / 2, touchUI ? UW - 290 - w : 1e9), UH - h - 12];
+}
 
 // ---------- constants ----------
 const VIEW_W = 1280, VIEW_H = 720;      // the view covers this many square units at zoom 1
@@ -369,11 +400,28 @@ function stepPick(dt) {
   if (pk.chosen >= 0) { pk.doneT -= dt; if (pk.doneT <= 0) { game.pick = null; nextWave(); } }
 }
 function pickLayout() {
+  if (SMALL.on && SKIN.on) return pickSmall();
   const n = game.pick.cards.length, cw = Math.min(300, (W - safeL - safeR) * 0.27), tight = H < 500, ch = Math.min(360, H * (tight ? 0.6 : 0.52)), gap = cw * 0.14;
   const x0 = W / 2 - (n * cw + (n - 1) * gap) / 2, y0 = Math.max(70 + safeT, H / 2 - ch / 2 - 10), r = [];
   for (let i = 0; i < n; i++) r.push({ x: x0 + i * (cw + gap), y: y0, w: cw, h: ch });
   r[3] = { x: W / 2 - 120, y: n ? y0 + ch + (tight ? 12 : 22) : H / 2 - 23, w: 240, h: tight ? 36 : 46 };
   return r;
+}
+function pickSmall() { // on a small screen the cards take all the room there is: side by side, or one above the other when it is held upright
+  const n = game.pick.cards.length, w = W - safeL - safeR, r = [], T = SMALL.tall, ph = T ? 44 : 34, y0 = safeT + (T ? H < 700 ? 54 : 86 : 46), y1 = H - safeB - (T ? H < 700 ? 24 : 34 : 4) - ph, gap = T ? H < 700 ? 14 : 22 : 16;
+  if (T) { const h = Math.min(168, (y1 - y0 - 6 - n * gap) / Math.max(1, n)); for (let i = 0; i < n; i++) r.push({ x: safeL + 23, y: y0 + i * (h + gap), w: w - 46, h }); r[3] = { x: W / 2 - 130, y: n ? y0 + n * (h + gap) + 6 : H / 2 - 22, w: 260, h: ph }; return r; }
+  const cw = Math.min(236, (w - 24 - 2 * gap) / 3), h = Math.min(300, y1 - y0 - 12), x0 = W / 2 - (n * cw + (n - 1) * gap) / 2; for (let i = 0; i < n; i++) r.push({ x: x0 + i * (cw + gap), y: y0, w: cw, h });
+  r[3] = { x: W / 2 - 120, y: n ? y0 + h + 12 : H / 2 - 17, w: 240, h: ph }; return r;
+}
+// Where an arrow at the edge stands on a small screen: clear of the cut-out and of the home indicator. The buttons reach to the right and the lower edge: an arrow that would lie on one goes to the free edge above them or left of them, whichever is nearer, and up to four stand side by side there.
+const EDGED = []; // the arrows of this frame that had to move
+function edgeSmall(ex, ey) {
+  const mx = W / 2 - Math.max(safeL, safeR) - 16, my = H / 2 - Math.max(12, safeB) - 14, k = Math.min(mx / Math.abs(ex || 1), my / Math.abs(ey || 1)), b = buttons(); let x = W / 2 + ex * k, y = H / 2 + ey * k;
+  if ([b.fire, b.special, b.alt, b.alt2].some(q => Math.hypot(x - q.x, y - q.y) < q.r + 17)) {
+    const up = { x: W / 2 + mx, y: b.alt2.y - b.alt2.r - 20 }, low = { x: b.special.x - b.special.r - 20, y: H / 2 + my }, a = Math.atan2(ey, ex), off = q => Math.abs(wrapAngle(Math.atan2(q.y - H / 2, q.x - W / 2) - a)), right = off(up) < off(low), q = right ? up : low;
+    x = q.x; y = q.y; for (let i = 0; i < 3 && EDGED.some(o => Math.hypot(o[0] - x, o[1] - y) < 25); i++) if (right) y -= 26; else x -= 26; EDGED.push([x, y]);
+  } else if (!SMALL.tall && y < H * 0.35 && SKIN.on && (K.busy() || K.hinted())) { const d = K.smallRoom() / 2 + 18; if (Math.abs(x - W / 2) < d) x = W / 2 + (x < W / 2 ? -d : d); } // the wave's name or a hint stands there: beside it
+  return [x, y];
 }
 function pickAt(x, y) { const L = pickLayout(); for (let i = 0; i < 4; i++) { const b = L[i]; if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return i; } return -1; }
 // The Shockwave upgrade: a small ring from a fast ram kill. Rings are queued and set off once the step's own loops
@@ -451,6 +499,8 @@ let stick = null; // { id, ox, oy, x, y } in CSS pixels
 const btnPtr = { fire: null, special: null, alt: null, alt2: null, cycle: null }; // which finger holds which button
 function dropButtons() { for (const k in btnPtr) btnPtr[k] = null; }
 function buttons() { // touch buttons, lower right
+  if (SMALL.on) { const x = W - safeR, y = H - safeB, B = (dx, dy, r) => ({ x: x - dx, y: y - dy, r }); // on a small screen they stand closer in the corner, where the thumb is
+    return { fire: B(56, 58, 50), special: B(156, 40, 35), alt: B(138, 130, 35), alt2: B(44, 162, 35), cycle: B(118, 208, 19) }; }
   return { fire:    { x: W - safeR - 100, y: H - safeB - 100, r: 60 },
            special: { x: W - safeR - 232, y: H - safeB - 72,  r: 46 },
            alt:     { x: W - safeR - 204, y: H - safeB - 196, r: 44 },
@@ -459,6 +509,7 @@ function buttons() { // touch buttons, lower right
 }
 function buttonAt(x, y) {
   const b = buttons();
+  if (SMALL.on) { let near = null, d0 = 1e9; for (const name of ['fire', 'special', 'alt', 'alt2']) { const d = Math.hypot(x - b[name].x, y - b[name].y); if (d < b[name].r * 1.3 && d - b[name].r < d0) { d0 = d - b[name].r; near = name; } } if (near) return near; } // they stand closer together: the nearest one
   for (const name of ['fire', 'special', 'alt', 'alt2']) if (Math.hypot(x - b[name].x, y - b[name].y) < b[name].r * 1.3) return name;
   if ((ship.rack.length || simTime - (game.rackGone === undefined ? -9 : game.rackGone) < 0.8) && Math.max(Math.abs(x - b.cycle.x), Math.abs(y - b.cycle.y)) < b.cycle.r * 1.4) return 'cycle'; // a tap that comes just too late must not steer either
   return null;
@@ -662,7 +713,7 @@ const AUTO_PAUSE_SECONDS = 8;
 let paused = false, autoPaused = false, idleSteps = 0;
 function pageButtons() { // the two at the upper right. The one for full screen makes room when the other has a longer word
   const p = document.getElementById('pause'); p.textContent = tr(paused ? 'button.resume' : 'button.pause');
-  document.getElementById('fs').style.right = 'calc(' + Math.max(160, 87 + (p.offsetWidth || 0)) + 'px + env(safe-area-inset-right, 0px))';
+  placeFull();
 }
 pageButtons();
 function setPaused(v, auto) {
@@ -949,7 +1000,7 @@ function burstStep(dt) {
 function prospect(dt) {
   if ((game.aimT = (game.aimT || 0) - dt) > 0) return; game.aimT = 0.25;
   const T = waveNow(), was = game.aim; game.aim = null; if (game.state !== 'play' || game.title || T.boss || T.hounds || T.ownOre) return;
-  const s = Math.sqrt(W * H / (VIEW_W * VIEW_H)) * cam.zoom, hw = W / 2 / s, hh = H / 2 / s, veined = T.plain || game.stream; let best = null, bd = 1e9;
+  const s = viewBase() * cam.zoom, hw = W / 2 / s, hh = H / 2 / s, veined = T.plain || game.stream; let best = null, bd = 1e9;
   for (const r of rocks) {
     if (veined && r.material === 'stone') continue;
     const dx = wrapDelta(r.x - ship.x, WORLD_W), dy = wrapDelta(r.y - ship.y, WORLD_H);
@@ -1861,7 +1912,7 @@ function setBot(mode) {
   const b = document.getElementById('bot'); if (b) b.textContent = 'Bot: ' + (BOT.on ? tr('bot.' + mode) : tr('menu.off'));
 }
 function botSee(M) { // what is visible right now, relative to the ship
-  const s = Math.sqrt(W * H / (VIEW_W * VIEW_H)) * cam.zoom, hw = M.wide ? 1700 : W / 2 / s, hh = M.wide ? 1100 : H / 2 / s;
+  const s = viewBase() * cam.zoom, hw = M.wide ? 1700 : W / 2 / s, hh = M.wide ? 1100 : H / 2 / s;
   const out = [], seen = (x, y, r) => { const dx = wrapDelta(x - ship.x, WORLD_W), dy = wrapDelta(y - ship.y, WORLD_H);
     return Math.abs(dx - cam.ox) < hw + r && Math.abs(dy - cam.oy) < hh + r ? [dx, dy] : null; };
   for (const r of rocks) { const d = seen(r.x, r.y, r.hitR); if (d && !r.noHit) out.push({ k: 'rock', x: d[0], y: d[1], vx: r.vx, vy: r.vy, r: r.hitR, size: r.size, poor: !!waveNow().riches && r.material === 'stone', hp: r.held ? Math.min(r.hp, 150) : r.burn > 0 ? r.hp / 3 : r.material === 'iron' ? r.hp / IRON.ram : r.hp }); }
@@ -2468,9 +2519,9 @@ function resize() {
   canvas.width = bgCanvas.width = Math.round(W * dpr); canvas.height = bgCanvas.height = Math.round(H * dpr);
   const cs = getComputedStyle(probe);
   safeL = parseFloat(cs.paddingLeft) || 0; safeT = parseFloat(cs.paddingTop) || 0;
-  safeB = parseFloat(cs.paddingBottom) || 0; safeR = parseFloat(cs.paddingRight) || 0;
+  safeB = parseFloat(cs.paddingBottom) || 0; safeR = parseFloat(cs.paddingRight) || 0; fitSmall();
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); resize(); if (DEVICE === 'phone') addEventListener('orientationchange', () => setTimeout(resize, 350)); // the margins of a phone that is turned are sometimes only right a moment later
 
 const STAR_LAYERS = [
   { par: 0.15, cell: 220, n: 2, size: 1.0, alpha: 0.35 },
@@ -2507,7 +2558,7 @@ function musicFrame() { // how tense things are, 0 to 1: the music follows it
 function draw() {
   SOUND.setVolume(P.volume / 100); musicFrame();
   SOUND.frame({ paused: paused || !!SHOW || game.state === 'dead' || game.state === 'pick' || game.state === 'won' || game.title, thrust: ship.thrusting ? ship.level * engineLeft() : 0, speed: Math.hypot(ship.vx, ship.vy), laser: beam.on, q: capDrain() > 0 ? clamp(ship.charge / 50, 0, 1) : 1, weak: beam.weak, hit: beam.hit, wide: up('wide') > 0, ear: noiseNow(), wind: windNow() });
-  const base = Math.sqrt(W * H / (VIEW_W * VIEW_H));
+  const base = viewBase();
   const s = base * cam.zoom;
   const jk = game.jolt > 0 ? game.jolt / 0.45 : 0, jt = performance.now() / 1000; // view jolt after a bolt hit
   const sk = game.shake > 0 ? Math.min(1, game.shake / 0.3) * 14 : 0; // a Blast going off shakes the view, without the red of a hit
@@ -3036,9 +3087,9 @@ function draw() {
   const UW = W - safeL - safeR, UH = H - safeT - safeB, hud = !game.title && !SHOW;
   if (hud) drawHud(UW, UH, speed);
 
-  // where the minimap goes: bottom centre, or on a small touch screen further left, clear of the buttons
-  const mw = Math.min(190, UH * 0.4), mh = mw * WORLD_H / WORLD_W, mx = Math.min(UW / 2 - mw / 2, touchUI ? UW - 290 - mw : 1e9), my = UH - mh - 12;
-  const onEdge = (ex, ey, k) => { const x = W / 2 + ex * k; let y = H / 2 + ey * k; if (hud && Math.abs(x - safeL - mx - mw / 2) < mw / 2 + 16) y = Math.min(y, safeT + my - 18); ctx.translate(x, y); }; // an arrow at the edge of the screen stands above the minimap, not under it
+  const [mw, mh, mx, my] = mapBox(UW, UH);
+  const onEdge = (ex, ey, k) => { let x = W / 2 + ex * k, y = H / 2 + ey * k; if (SMALL.on) { [x, y] = edgeSmall(ex, ey); if (SMALL.tall) { ctx.translate(x, y); return; } } if (hud && Math.abs(x - safeL - mx - mw / 2) < mw / 2 + 16) y = Math.min(y, safeT + my - 18); ctx.translate(x, y); }; // an arrow at the edge of the screen stands above the minimap, not under it
+  EDGED.length = 0;
   // arrows at the screen edge for enemies that are out of view
   for (const e of enemies) {
     const caught = e.kind === 'pike' && e.state === 'stuck'; // an opening, not a danger: a large green arrow with what is left of the time round it
@@ -3069,15 +3120,16 @@ function draw() {
   // the minimap
   if (hud) {
     if (!skin('map', mx, my, mw, mh)) {
-    ctx.fillStyle = 'rgba(14,18,25,0.74)'; ctx.fillRect(mx, my, mw, mh);
+    ctx.fillStyle = 'rgba(14,18,25,' + (SMALL.on ? 0.44 : 0.74) + ')'; ctx.fillRect(mx, my, mw, mh);
     ctx.strokeStyle = 'rgba(143,163,184,0.28)'; ctx.lineWidth = 1; ctx.strokeRect(mx + 0.5, my + 0.5, mw, mh); }
     if (game.stream) { ctx.strokeStyle = 'rgba(96,170,225,0.45)'; ctx.save(); ctx.beginPath(); ctx.rect(mx, my, mw, mh); ctx.clip(); ctx.lineWidth = Math.max(2, 2 * STREAM.half / WORLD_H * mh); ctx.beginPath();
       for (let i = 0; i <= 34; i++) { const x = i / 34 * WORLD_W, y = my + streamY(x) / WORLD_H * mh; if (i) ctx.lineTo(mx + i / 34 * mw, y); else ctx.moveTo(mx, y); } ctx.stroke(); ctx.restore(); }
     if (waveNow().map) guarded('map', ctx, () => waveNow().map(ctx, mx, my, mw, mh));
     { const k = mw / WORLD_W, x = mx + mod(cx, WORLD_W) * k, y = my + mod(cy, WORLD_H) * k; ctx.save(); ctx.beginPath(); ctx.rect(mx, my, mw, mh); ctx.clip(); ctx.strokeStyle = 'rgba(200,214,232,0.30)'; ctx.lineWidth = 1; // what is on screen now
       for (const w of [-mw, 0, mw]) for (const q of [-mh, 0, mh]) ctx.strokeRect(x - hw * k + w, y - hh * k + q, 2 * hw * k, 2 * hh * k); ctx.restore(); }
-    for (const r of rocks) { const d = r.size, vein = r.material !== 'stone' && r.material !== 'volatile'; ctx.fillStyle = vein ? ORE_KIND[r.material].color : 'rgba(127,147,171,0.8)'; ctx.fillRect(mx + r.x / WORLD_W * mw - d / 2, my + r.y / WORLD_H * mh - d / 2, d + 1, d + 1); }
-    for (const p of pickups) {
+    if (SMALL.on) ctx.globalAlpha = 0.75; // the field shows through: what is far off and does nothing stays back, enemies and the ship do not
+    for (const r of rocks) { const d = r.size, vein = r.material !== 'stone' && r.material !== 'volatile'; ctx.fillStyle = vein ? ORE_KIND[r.material].color : SMALL.on ? 'rgba(127,147,171,0.55)' : 'rgba(127,147,171,0.8)'; ctx.fillRect(mx + r.x / WORLD_W * mw - d / 2, my + r.y / WORLD_H * mh - d / 2, d + 1, d + 1); }
+    ctx.globalAlpha = 1; for (const p of pickups) {
       ctx.fillStyle = PICK[p.type].col;
       ctx.fillRect(mx + p.x / WORLD_W * mw - 1.5, my + p.y / WORLD_H * mh - 1.5, 3, 3);
     }
@@ -3091,7 +3143,7 @@ function draw() {
   // touch buttons
   if (touchUI && hud && !skin('touch', buttons())) {
     const b = buttons();
-    const held = btnPtr.fire !== null;
+    const held = btnPtr.fire !== null; if (SMALL.on) ctx.globalAlpha = 0.6;
     ctx.lineWidth = 3;
     ctx.fillStyle = held ? 'rgba(255,241,201,0.30)' : 'rgba(255,241,201,0.10)'; ctx.strokeStyle = 'rgba(255,241,201,0.55)';
     ctx.beginPath(); ctx.arc(b.fire.x, b.fire.y, b.fire.r, 0, 6.2832); ctx.fill(); ctx.stroke();
@@ -3111,7 +3163,7 @@ function draw() {
       const ch = (simTime - (game.slotT && game.slotT[i] !== undefined ? game.slotT[i] : -9)) / 0.45; if (on && ch >= 0 && ch < 1) { ctx.strokeStyle = 'rgba(' + A.rgb + ',' + (1 - ch).toFixed(3) + ')'; ctx.lineWidth = 5 * (1 - ch) + 1; ctx.beginPath(); ctx.arc(q.x, q.y, q.r + 16 * ch, 0, 6.2832); ctx.stroke(); ctx.lineWidth = 3; } // its weapon has just changed
     }
     drawRackTouch(ctx, b);
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'left'; ctx.globalAlpha = 1;
   }
 
   if (BOT.on && hud) {
@@ -3143,15 +3195,15 @@ function draw() {
   else if (game.state === 'won') drawWon();
   else if (!alive) drawDead();
   if (paused && !SHOW) {
-    ctx.fillStyle = 'rgba(11,14,19,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(11,14,19,' + (SMALL.on && !autoPaused ? 0.86 : 0.55) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#cfd8e3'; ctx.font = '600 28px ' + FONT;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (autoPaused && !skin('idle')) { ctx.fillText(tr('auto.title'), W / 2, H / 2); ctx.font = '15px ' + FONT; ctx.fillText(tr('auto.go'), W / 2, H / 2 + 34); }
     ctx.textAlign = 'left';
   }
 
-  // stick
-  if (stick && hud && !skin('stick', stick, P.stickRadius)) {
+  // stick. On a small screen it works the same and is not drawn: the flame, the nose and the path ahead say what the thumb does
+  if (stick && hud && !SMALL.on && !skin('stick', stick, P.stickRadius)) {
     const r = P.stickRadius, dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy);
     const kx = d > r ? stick.ox + dx / d * r : stick.x, ky = d > r ? stick.oy + dy / d * r : stick.y;
     const on = ship.level > 0;

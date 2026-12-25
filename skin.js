@@ -71,7 +71,7 @@ const K = {
     '?': [8, '0200808547!48!|4b!4c!'], "'": [0, '00!02!'], '(': [3, '30!02!0a!3c!'], ')': [3, '00!32!3a!0c!'], '=': [6, '04!64!|08!68!'], '\u2192': [8, '06!86!|52!86!5a!'], '&': [8, '8c!13205063080c5c87!'], '\u2713': [8, '07!3b!81!'],
   },
   ACCENT: { '\u0301': [[-0.6, -2.4], [1.8, -4.6]], '\u030c': [[-2.4, -4.5], [0, -2.5], [2.4, -4.5]], '\u030a': 'ring', '\u0308': 'dots' },
-  goalX: UW => UW / 2 - (H < 500 && touchUI && ship.rack.length ? 14 : 0), // the wide rack of a phone comes close to what the wave wants
+  goalX: UW => UW / 2 - (!SMALL.on && H < 500 && touchUI && ship.rack.length ? 14 : 0), // the wide rack of a phone comes close to what the wave wants
   drawn: t => { for (const ch of t.toUpperCase().normalize('NFD')) if (!(ch in K.GLYPH) && !(ch in K.ACCENT) && !/\s/.test(ch)) return false; return true; },
   // Some pairs stand too far apart for the eye: in twelfths of the height, for styles with kern on.
   // A stroke that ends flat (E, F, L, T) leaves half its thickness more of a gap than one that turns a corner: ext styles take that back.
@@ -134,20 +134,29 @@ const K = {
   once(key, v, f) { const s = K.state; if (s['o' + key] !== v) { const first = !(('o' + key) in s); s['o' + key] = v; if (!first && f) f(); } },
   beat: f => 0.5 + 0.5 * Math.sin(SKIN.t * f),
 
-  busy: () => H < 500 && game.msgT > 0 && ship.hull > 0, // on a small screen the wave's name needs the place of the fitted cards
-  covered: () => game.over || game.state === 'won' || (game.state === 'pick' && H < 500), // a last screen is up, or the cards on a small screen: the hud steps aside for it
+  busy: () => (H < 500 || SMALL.on) && game.msgT > 0 && ship.hull > 0, // on a small screen the wave's name needs the place of the fitted cards
+  covered: () => game.over || game.state === 'won' || (game.state === 'pick' && (H < 500 || SMALL.on)), // a last screen is up, or the cards on a small screen: the hud steps aside for it
   // The lines of a hint and where they stand: under the hud, and on a small touch screen a wide low strip between the hud and the ship, left of the buttons. side: room for the sign at its left end.
-  hintBox(z, lh, side, pad, bold) { const low = H < 500, thumb = low && touchUI, b = thumb && buttons().alt, room = thumb ? b.x - b.r - 24 - safeL : Math.min(W - (W < 700 ? 40 : 200), 860), S = SKIN.on;
+  hintBox(z, lh, side, pad, bold) { if (SMALL.on) return K.hintSmall(side, bold); const low = H < 500, thumb = low && touchUI, b = thumb && buttons().alt, room = thumb ? b.x - b.r - 24 - safeL : Math.min(W - (W < 700 ? 40 : 200), 860), S = SKIN.on;
     return t => { let l, q = thumb ? 13 : z, n = thumb ? 17 : lh; for (;;) { l = K.lines(t, q, bold, room - side); if (!thumb || l.length < 3 || q <= 11) break; q -= 0.5; n = q + 4; } const p = thumb ? 9 : pad, tw = Math.max(...l.map(v => ctx.measureText(v).width)), h = l.length * n + p; const y = thumb ? (12 + room / 2 - tw / 2 - side / 2 < 60 ? 111 : 103) + safeT : Math.max(H * 0.20 + safeT + 19 - h, (S.under ? low ? 122 : S.under(W / 2) : 90) + safeT + 8); K.state.hint = { t: SKIN.t, y, h }; return { l, tw, h, y, z: q, lh: n, pad: p, cx: thumb ? safeL + 12 + room / 2 : W / 2 }; }; },
-  midX: () => H < 500 && touchUI ? Math.min(W / 2, (safeL + buttons().alt.x - buttons().alt.r) / 2 + 14) : W / 2, // the middle of what the buttons leave free: where a banner stands on a phone
-  nameX(w) { return H < 500 && touchUI ? clamp(K.midX(), safeL + 168 + w / 2, Math.max(safeL + 168 + w / 2, buttons().cycle.x - buttons().cycle.r - (ship.rack.length ? 104 : 8) - w / 2)) : W / 2; }, // and where its name stands: between the weapons and the rack
-  nameRoom: () => H < 500 && touchUI ? buttons().cycle.x - buttons().cycle.r - 272 - safeL : 1e9,
-  hideMap() { const UW = W - safeL - safeR, UH = H - safeT - safeB, w = Math.min(190, UH * 0.4), h = w * WORLD_H / WORLD_W, x = safeL + Math.min(UW / 2 - w / 2, touchUI ? UW - 290 - w : 1e9), y = safeT + UH - h - 12; ctx.fillStyle = 'rgba(7,8,10,0.16)'; for (let i = 0; i < 12; i++) ctx.fillRect(x - 3 * i, y - 3 * i, w + 6 * i, h + 6 * i); }, // the last screens: the dots of the map would show through
+  // On a phone's small screen everything in the middle stands between the hud at the upper left and the buttons, in the same middle as the ship.
+  smallRoom: () => SMALL.tall ? W - 28 : 2 * (W / 2 - Math.max(safeL, safeR) - 170), // how wide it may be there
+  smallTop: () => safeT + (SMALL.tall ? 198 : 67), // and where it begins
+  fold(t, z, bold, room) { // as few lines as the whole room allows, all about as long. wrapLines leaves a quarter of the room free. The last few are kept: a hint asks in every frame
+    const key = [t, z, bold, room].join('|'), kept = K.folds.get(key); K.font(z, bold); if (kept) return kept; const l = K.foldNew(t, z, room); if (K.folds.size > 40) K.folds.clear(); K.folds.set(key, l); return l; },
+  folds: new Map(),
+  foldNew(t, z, room) {
+    const w = ctx.measureText(t).width; if (w <= room) return [t]; const words = t.split(' '); let l, n = Math.ceil(w / room); for (let k = 1.03, i = 0; i < 40; k += 0.05, i++) { const to = Math.min(room, w / n * k); l = ['']; for (const v of words) { const q = l[l.length - 1] ? l[l.length - 1] + ' ' + v : v; if (ctx.measureText(q).width > to && l[l.length - 1]) l.push(v); else l[l.length - 1] = q; } if (l.length <= n) break; if (to >= room) { n = l.length; k = 0.98; } } return l; },
+  hintSmall: (side, bold) => t => { const room = K.smallRoom() - side; let l, q = 14; for (;;) { l = K.fold(t, q, bold, room); if (l.length < 3 || q <= 11.5) break; q -= 0.5; } const n = q + 3.5, tw = Math.max(...l.map(v => ctx.measureText(v).width)), h = l.length * n + 9, y = K.smallTop(); K.state.hint = { t: SKIN.t, y, h }; return { l, tw, h, y, z: q, lh: n, pad: 9, cx: W / 2 }; },
+  midX: () => !SMALL.on && H < 500 && touchUI ? Math.min(W / 2, (safeL + buttons().alt.x - buttons().alt.r) / 2 + 14) : W / 2, // the middle of what the buttons leave free: where a banner stands on a phone
+  nameX(w) { return !SMALL.on && H < 500 && touchUI ? clamp(K.midX(), safeL + 168 + w / 2, Math.max(safeL + 168 + w / 2, buttons().cycle.x - buttons().cycle.r - (ship.rack.length ? 104 : 8) - w / 2)) : W / 2; }, // and where its name stands: between the weapons and the rack
+  nameRoom: () => SMALL.on ? K.smallRoom() - 20 : H < 500 && touchUI ? buttons().cycle.x - buttons().cycle.r - 272 - safeL : 1e9,
+  hideMap() { const [w, h, mx, my] = mapBox(W - safeL - safeR, H - safeT - safeB), x = safeL + mx, y = safeT + my; ctx.fillStyle = 'rgba(7,8,10,0.16)'; for (let i = 0; i < 12; i++) ctx.fillRect(x - 3 * i, y - 3 * i, w + 6 * i, h + 6 * i); }, // the last screens: the dots of the map would show through
   // Advice at the ship stands where the hints stand, clear of the rocks the ship has to pass, and a small mark at the ship says that there is some. The skin draws it with its own hint.
   // Hints and tips have one place, so one after the other: a hint waits for the tip. On a phone the wave banner stands there too, and both wait for it. Whoever waits keeps its time.
   waits() { if (!K.busy() && !(SKIN.t - K.state.advAt < 0.12)) return false; if (!paused && hintQueue.length) hintQueue[0].t = Math.min(6, hintQueue[0].t + SKIN.dt); return true; },
   drop(room) { const b = K.state.hint, on = H >= 500 && b && SKIN.t - b.t < 0.12; return K.glide('bDrop', on ? Math.max(0, b.y + b.h + room - H * 0.28) : 0, 9); }, // on a larger screen the banner makes room below a hint that reaches down to it
-  advice(c, d) { if (H < 500 && K.busy()) { if (!paused) HUSHTIP.t = Math.min(HUSHTIP.life, HUSHTIP.t + SKIN.dt); return; } K.state.advAt = SKIN.t; const a = clamp(d.a, 0, 1), z = K.beat(5); c.save(); c.globalAlpha = a * (0.7 + 0.3 * z); c.translate(d.x + 58, d.y + 34); c.beginPath(); c.arc(0, 0, 11, 0, 6.2832); c.lineWidth = 4; c.strokeStyle = 'rgba(8,7,6,0.9)'; c.stroke(); c.fillStyle = '#ffb347'; c.fill(); c.fillStyle = '#17130c'; c.fillRect(-1.6, -7, 3.2, 8.5); c.fillRect(-1.6, 3.5, 3.2, 3.2); c.restore();
+  advice(c, d) { if ((H < 500 || SMALL.on) && K.busy()) { if (!paused) HUSHTIP.t = Math.min(HUSHTIP.life, HUSHTIP.t + SKIN.dt); return; } K.state.advAt = SKIN.t; const a = clamp(d.a, 0, 1), z = K.beat(5); c.save(); c.globalAlpha = a * (0.7 + 0.3 * z); c.translate(d.x + 58, d.y + 34); c.beginPath(); c.arc(0, 0, 11, 0, 6.2832); c.lineWidth = 4; c.strokeStyle = 'rgba(8,7,6,0.9)'; c.stroke(); c.fillStyle = '#ffb347'; c.fill(); c.fillStyle = '#17130c'; c.fillRect(-1.6, -7, 3.2, 8.5); c.fillRect(-1.6, 3.5, 3.2, 3.2); c.restore();
     K.on(c, () => { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); SKIN.on.hint('', 0.35 * a, d.text); }); },
   edge() { // an arrow at the edge of the screen keeps clear of what stands along the top: the skin says how far down that reaches at this x
     const S = SKIN.on; if (!S.under || game.title) return; const m = ctx.getTransform(), x = m.e / dpr, y = m.f / dpr, low = Math.max(S.under(x), S.under(x - safeL), S.under(x + safeR)) + safeT; if (y < low) { ctx.setTransform(m.a, m.b, m.c, m.d, m.e, low * dpr); } },
@@ -179,7 +188,7 @@ const K = {
     const pk = game.pick, L = pickLayout(), ready = pk.t >= 0.7;
     pk.cards.forEach((u, i) => { const b = L[i], q = u.q || 0, R = RARITY[q], got = pk.chosen === i, g = ranksOf(u.id), hot = g.length < u.max ? g.length : g.indexOf(Math.min(...g)), pips = [];
       if (u.max > 1) for (let k = 0; k < u.max; k++) pips.push(k === hot && pk.chosen < 0 ? { hot: true, col: R.col } : k < g.length ? { col: RARITY[g[k]].col } : { free: true });
-      const short = b.h < 260, up2 = u.was >= 0; draw({ u, i, b, q, R, got, gone: pk.chosen >= 0 && !got, sel: pk.sel === i && ready && (pk.armed || !touchUI), t: pk.t, out: pk.chosen >= 0 ? 0.45 - pk.doneT : 0, short, pips, rarity: tr(u.of ? 'pick.step' : 'rarity.' + R.name).toUpperCase(),
+      const short = b.h < 260 && !SMALL.on, up2 = u.was >= 0; draw({ u, i, b, q, R, got, gone: pk.chosen >= 0 && !got, sel: pk.sel === i && ready && (pk.armed || !touchUI), t: pk.t, out: pk.chosen >= 0 ? 0.45 - pk.doneT : 0, short, pips, rarity: tr(u.of ? 'pick.step' : 'rarity.' + R.name).toUpperCase(),
         step: u.way ? short ? '' : tr('pick.fork') : up2 ? short ? tr('pick.upgrade.short', { to: tr('rarity.' + R.name + '.to').toUpperCase() }) : tr('pick.upgrade', { from: tr('rarity.' + RARITY[u.was].name + '.from'), to: tr('rarity.' + R.name + '.to') }) : '' }); });
     const b = L[3], n = pk.cards.length; return { b, top: (L[0] || { y: b.y - 70 }).y, n, ready, t: pk.t, sel: pk.sel === 3 && ready && (pk.armed || !touchUI), got: pk.chosen === 3, gone: pk.chosen >= 0 && pk.chosen !== 3, head: tr('pick.clear', { wave: waveLabel() }), sub: tr(n ? 'pick.one' : 'pick.none'), all: n ? '' : tr('pick.all'),
       patch: tr((ship.hull >= 95 ? 'pick.skip' : 'pick.patch') + (n ? '' : '.only')), foot: !ready || pk.chosen >= 0 ? '' : tr(touchUI ? pk.armed ? 'pick.touch.again' : n ? 'pick.touch' : 'pick.touch.none' : n ? 'pick.keys' : 'pick.keys.none'), wait: ready ? 0 : 1 - pk.t / 0.7 };
@@ -192,10 +201,10 @@ const K = {
   },
   title() { const keysUI = DEVICE === 'desktop' && !touchUI; return { line: tr('title.line'), start: tr(keysUI ? 'title.start.keys' : 'title.start.touch'), help: tr(keysUI ? 'title.help.keys' : 'title.help.touch'), note: LAB ? tr('title.lab') : PRACTICE ? tr('title.practice', { n: START }) : game.best > 0 ? tr(game.bestWave ? 'title.bestwave' : 'title.best', { n: num(game.best), wave: game.bestWave }) : '' }; },
   owned() { return UPGRADES.filter(u => up(u.id) > 0).map(u => { const g = ranksOf(u.id); return { id: u.id, q: Math.max(...g), col: RARITY[Math.max(...g)].col, ranks: deepened(u.id) ? [g[0], g[0]].map(q => RARITY[q].col) : [] }; }); }, // two marks under a card that has gone a step deeper
-  ownedHud(UW) { // the same row in the hud. On a phone it stands between the weapons and the rack, and gives way when either gets wider
+  ownedHud(UW) { if (SMALL.on) return; // the same row in the hud. On a phone it stands between the weapons and the rack, and gives way when either gets wider
     let cx = UW / 2, room = 1e9; if (H < 500 && touchUI) { const q = buttons().cycle, l = 176, r = ship.rack.length ? q.x - q.r - safeL - 64 - (ship.rack.length - 1) * 52 : UW / 2 + 260, w = Math.max(150, r - l); if (Math.min(K.owned().length, 20) * 26 > 2 * Math.min(cx - l, r - cx)) { cx = l + w / 2; room = w; } }
     const h = K.ownedRow(cx, 82, 18, K.owned().length > 20 ? 0.55 : 0.8, room); if (h) K.state.low = { t: SKIN.t, y: 73 + h }; }, // two rows are only looked up, never read in a fight: they stay back
-  hinted: () => { const b = K.state.hint; return H < 500 && b && SKIN.t - b.t < 0.12; }, // on a phone a hint takes the place of the fitted cards
+  hinted: () => { const b = K.state.hint; return (H < 500 || SMALL.on) && b && SKIN.t - b.t < 0.12; }, // on a phone a hint takes the place of the fitted cards
   low: () => { const s = K.state.low; return s && SKIN.t - s.t < 0.12 ? s.y : 0; }, // how far down the fitted cards reach
   ownedRow(cx, y, z, a, room = 1e9) { // the fitted cards as small signs, one picture for all. Two rows when there are many, three where there is little room
     const own = K.owned(); if (!own.length) return 0; let gap = z + 8, rows = own.length > 20 ? 2 : 1; const per0 = q => Math.ceil(own.length / q); while (per0(rows) * 19 > room && rows < 3) rows++; const per = per0(rows); if (per * gap > room) { gap = Math.max(17, room / per); z = gap - 6; }
@@ -203,6 +212,10 @@ const K = {
     const s = K.spr(key, per * gap, rows * (z + 11), 4, g => { K.on(g, () => own.forEach((o, i) => { const row = Math.floor(i / per), n = row === rows - 1 ? own.length - per * row : per, x = per * gap / 2 - (n - 1) * gap / 2 + (i - row * per) * gap, yy = z / 2 + row * (z + 11);
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3 * K.res; upIcon(o.id, x, yy, z, o.col); ctx.restore(); o.ranks.forEach((c, k) => { ctx.fillStyle = c; ctx.fillRect(x - o.ranks.length * 2.5 + k * 5 + 0.5, yy + z / 2 + 3, 3, 3); }); })); });
     K.put(s, cx - s.w / 2, y - z / 2, a); return s.h;
+  },
+  ownedLow(cx, y, room) { // the same on a phone's small screen: one low row, faint, so that nothing is drawn over the ship. Two when there are more than fit
+    const own = K.owned(); if (!own.length) return; const rows = room / own.length < 11 ? 2 : 1, per = Math.ceil(own.length / rows), gap = Math.min(20, room / per), z = Math.min(12, gap - 2);
+    K.put(K.spr('low' + z.toFixed(1) + '|' + gap.toFixed(1) + rows + own.map(o => o.id + o.q + o.ranks.length).join(), per * gap, rows * (z + 5), 3, g => K.on(g, () => own.forEach((o, i) => { const row = Math.floor(i / per), n = row === rows - 1 ? own.length - per * row : per; ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 2 * K.res; upIcon(o.id, per * gap / 2 - (n - 1) * gap / 2 + (i - row * per) * gap, z / 2 + row * (z + 5), z, o.col); ctx.restore(); }))), cx - per * gap / 2, y - z / 2, own.length > 14 ? 0.42 : 0.55);
   },
   on(g, f) { const was = ctx; ctx = g; try { f(); } finally { ctx = was; } }, // lets what draws on ctx (upIcon, wrapText) draw into a picture
   domWord(el, text, h, st, col, tight) { const s = K.word(text, h, st, col), c = document.createElement('canvas'); c.width = s.c.width; c.height = s.c.height; c.getContext('2d').drawImage(s.c, 0, 0); c.style.cssText = 'position:static;display:block;margin:' + (tight ? -s.pad + 'px ' + -s.pad + 'px' : '0 auto') + ';width:' + s.W + 'px;max-width:' + (tight ? 'none' : '100%') + ';height:auto;pointer-events:none'; c.setAttribute('aria-label', text); el.textContent = ''; el.append(c); },
