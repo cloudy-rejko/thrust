@@ -19,22 +19,28 @@ Forty waves, four bosses, one run of about 35 minutes or more. In English and Cz
 - On the upgrade screen, tap a card to select it and tap it again to take it.
 - The Pause button is at the top right. The language, the volume of sound and music and a restart are in its menu.
 
-**Keyboard**
+**PC, mouse and keyboard**
 
-| Key | Action |
+The ship turns to the mouse, the engine pushes along the nose.
+
+| Mouse or key | Action |
 |---|---|
-| Left / Right (or A / D) | Turn |
-| Up (or W) | Thrust |
-| Space | Laser |
-| X | Blast |
-| C | The Lance, or the weapon that stands in for it while it is empty |
-| V | The second pickup weapon |
-| F | Put the next weapon from the rack on V |
-| P or Esc | Pause menu (language, volume, restart, what this wave wants) |
+| Mouse | The ship turns to the cursor. A / D or Left / Right turn it too, until the mouse moves again |
+| W, Up or Space | Thrust |
+| Left button | Laser |
+| Right button, or X | Blast |
+| Wheel press, or 1 | Lance |
+| 2, 3, 4 | Scatter, Backdraft, Sledge. From the rack too: the weapon comes to the second place and fires |
+| Q or C | The first weapon: the Lance, or what stands in for it while it is empty |
+| E or V | The second weapon |
+| Wheel turn, or F | The next weapon from the rack in the second place |
+| P or Esc | Pause menu (controls, language, volume, restart, what this wave wants) |
 | L | Next language, while the pause menu is open |
 | M | Mute |
 
-On the upgrade screen: Left / Right to choose, Space to take it, Down for the patch instead of a card.
+All of it can be changed under "Controls" in the pause menu, with up to three keys or buttons for each action. There are two more ready sets: "Thrust on the mouse" (right button thrust, Space Blast) and "Keys only" (arrows or A / D and W, Space laser, X, C, V, F, no mouse). In a window the cursor can leave the game; in full screen (F11) it cannot, as long as there is one monitor.
+
+On the upgrade screen: click a card, or Left / Right to choose and Space or Enter to take it, Down for the patch instead of a card.
 
 ## What is in it
 

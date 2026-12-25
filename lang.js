@@ -15,8 +15,9 @@ const PLURALS = { en: n => n === 1 ? 0 : 1, cs: n => n % 1 ? 3 : n === 1 ? 0 : n
 function addLang(code, name, point, words) { LANGS[code] = { code, name, point, words }; }
 const langsOffered = () => Object.keys(LANGS).filter(k => k !== 'test' && Object.values(LANGS[k].words).some(Boolean));
 
+let trKeys = null; // gives the names of the keys as they are bound now, for {keyArm1} and the like: controls.js
 function tr(key, vars) { // the text for a key, with the values put in
-  const t = LANG && LANG.words[key] || LANGS.en.words[key]; if (!t) return key;
+  const t = LANG && LANG.words[key] || LANGS.en.words[key]; if (!t) return key; if (trKeys && t.includes('{key') && !(vars && vars.key)) vars = Object.assign(trKeys(), vars);
   return vars && t.includes('{') ? t.replace(/\{(\w+)((?:\|[^{}|]*)*)\}/g, (all, k, forms) => {
     if (!(k in vars)) return all;
     if (!forms) return typeof vars[k] === 'number' ? dec(vars[k]) : vars[k];

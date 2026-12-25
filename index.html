@@ -73,6 +73,19 @@
   html body.small:not(.tall) #menu > #mWave { grid-column: 1; grid-row: 2 / span 9; margin-top: 9px; padding: 8px 12px; align-self: start; }
   html body.small:not(.tall) #menu > #mResume { order: -2; } html body.small:not(.tall) #menu > div.row, html body.small:not(.tall) #menu > #mLang, html body.small:not(.tall) #menu > #mRestart { grid-column: auto; min-height: 42px; box-sizing: border-box; }
   html body.small:not(.tall) #menu > #mRestart { order: -1; } html body.small:not(.tall) #menu > div.row { order: -2; } html body.small:not(.tall) #menu > #mLang { order: -1; align-items: center; }
+  #menu #mCtl, #menu #mCtlT, #menu #mCtlGo { display: none; } body.pc #menu #mCtlGo { display: flex; }
+  #menu.ctl > * { display: none !important; } #menu.ctl > #mCtl { display: block !important; } #menu.ctl > #mCtlT { display: block !important; } #menu.ctl { width: min(980px, 96vw); }
+  #mCtl .csets, #mCtl .cfoot { display: flex; gap: 8px; justify-content: center; } #mCtl .csets { margin-top: 10px; } #mCtl .csets button, #mCtl .cfoot button { padding: 8px 16px; } #mCtl .csets .on { border-color: #ffb454; color: #ffd9a0; } #mCtl .csets span { padding: 8px 16px; border: 1px solid; border-radius: 4px; font-weight: 600; }
+  #menu #mCtl label.chk { margin-top: 10px; justify-content: center; }
+  #mCtl .ccols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 34px; } #mCtl h2 { font-size: 12px; margin: 12px 0 5px; color: #8fa3b8; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  #mCtl .crow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 98px); gap: 5px; align-items: center; padding: 2px 0 2px 7px; border-left: 3px solid transparent; } #mCtl .crow.bare { border-left-color: #ff6a4d; }
+  #mCtl .cname { display: flex; align-items: center; gap: 7px; font-size: 14px; } #mCtl .cname canvas { position: static; width: 18px; height: 18px; flex: none; }
+  #mCtl .cplace { position: relative; } #menu #mCtl .ckey { display: block; width: 100%; height: 30px; padding: 0 3px; font-size: 12.5px; white-space: nowrap; overflow: hidden; } #menu #mCtl .ckey.free { opacity: .45; } #menu #mCtl .ckey:hover { opacity: 1; } #menu #mCtl .ckey.arrow { font-size: 18px; line-height: 20px; }
+  #menu #mCtl .cx { position: absolute; right: -3px; top: -5px; width: 18px; height: 18px; padding: 0; line-height: 14px; font-size: 13px; opacity: .4; } #mCtl .cplace:hover .cx, #mCtl .cx:hover { opacity: 1 !important; }
+  #menu #mCtl .ckey.wait { background: #6b4a1c; border-color: #ffb454; color: #fff1d8; } #menu #mCtl .ckey.fixed { opacity: .75; } #mCtl .crow.lost { background: rgba(255,80,50,.32); } @keyframes ctlwait { 50% { box-shadow: 0 0 4px rgba(255,120,40,.35); } }
+  #mCtl .csay { margin: 12px 0 0; min-height: 58px; display: flex; align-items: center; justify-content: center; padding: 8px 12px; box-sizing: border-box; text-align: center; font-size: 13.5px; line-height: 1.5; color: #b9c6d6; background: rgba(0,0,0,.25); } #mCtl .csay.ask { color: #ffd9a0; } #mCtl .csay.bad { color: #ff9a7a; }
+  #mCtl .cfoot { margin-top: 10px; } #menu #mCtl .cfoot .go { margin-top: 0; min-width: 150px; } #mCtl button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 900px) { #mCtl .ccols { grid-template-columns: 1fr; } }
   body.show #pause, body.show #panel, body.show #fs, body.show #tip { display: none !important; }
 </style>
 </head>
@@ -90,12 +103,15 @@
   <div class="row"><div class="top"><span data-tr="menu.sound"></span><span class="val" id="mVolV"></span></div><input type="range" id="mVol" min="0" max="100" step="5"></div>
   <div class="row"><div class="top"><span data-tr="menu.music"></span><span class="val" id="mMusV"></span></div><input type="range" id="mMus" min="0" max="100" step="5"></div>
   <button class="row pickrow" id="mLang"><span data-tr="menu.lang"></span><span class="val" id="mLangV"></span></button>
+  <button class="row pickrow" id="mCtlGo"><span data-tr="menu.controls"></span><span class="val" id="mCtlV"></span></button>
   <label class="chk"><input type="checkbox" id="mDev"><span data-tr="menu.dev"></span></label>
   <button class="big go" id="mResume" data-tr="menu.resume"></button>
   <button class="big" id="mRestart" data-tr="menu.restart"></button>
   <div class="snd"><span><span data-tr="menu.snd"></span> <b id="mSndV"></b></span><span class="two"><button id="mSndNew" data-tr="menu.snd.new"></button><button id="mSndCopy" data-tr="menu.snd.copy"></button></span></div>
   <textarea id="mSndText" readonly></textarea>
   <div class="help" id="mHelp"></div>
+  <h1 id="mCtlT" data-tr="ctl.title"></h1>
+  <div id="mCtl"></div>
 </div>
 <div id="panel" class="closed">
   <h1><span>Tuning</span><button id="toggle">Tuning</button></h1>
@@ -164,6 +180,7 @@ window.addEventListener('load', () => { try { if (window.__thrust) sessionStorag
 <script src="looks-z.js"></script>
 <script src="ship-hooks.js"></script>
 <script src="ship-anvil.js"></script>
+<script src="controls.js"></script>
 <script src="skin.js"></script>
 <script src="skin-heat.js"></script>
 <script>
@@ -254,6 +271,7 @@ function saveParams() { try { localStorage.setItem(STORE_KEY, JSON.stringify(P))
 // ---------- which device is this ----------
 const DEVICE = (() => {
   const ua = navigator.userAgent, tp = navigator.maxTouchPoints || 0, small = Math.min(screen.width, screen.height);
+  if (/Windows NT/.test(ua)) return 'desktop'; // also with a touch screen, and also in a small pane that calls its own size the screen's
   if (/iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua)) || (tp > 1 && small < 500)) return 'phone';
   if (/iPad|Android/.test(ua) || (/Macintosh/.test(ua) && tp > 1)) return 'tablet'; // an iPad calls itself a Mac
   return 'desktop';
@@ -447,7 +465,7 @@ const beam = { on: false, x0: 0, y0: 0, x1: 0, y1: 0, hit: false, weak: false };
 // ---------- input ----------
 const keys = { left: false, right: false, up: false, fire: false };
 const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', Space: 'fire' };
-let specialQueued = false, altQueued = false, alt2Queued = false, cycleQueued = false;
+let specialQueued = false, altQueued = false, alt2Queued = false, cycleQueued = false, kindQueued = ''; // kindQueued: a weapon asked for by its own key, only on a PC
 let lances = []; // Lance shots still on screen
 // Lance, Scatter, Backdraft and Sledge go to the two weapon buttons (C and V) or wait on the rack (F), see cards-new.js. Each pickup, by kind: colour and glow.
 const PICK = { shield: { col: '#6fc3ff', rgb: '111,195,255' }, hull: { col: '#ffb454', rgb: '255,180,84' }, life: { col: '#9fe8b0', rgb: '159,232,176' },
@@ -461,6 +479,7 @@ const DROP_SOON = [1.5, 1.2, 1, 1], ARMS_MORE = [1.6, 1.3, 1, 1]; // by act: in 
 const rockDrops = () => { const t = simTime - (game.dropAt || 0), hit = Math.random() < Math.min(0.25, (waveNow().boss ? 0.002 : 0.0006 * DROP_SOON[actIdx()]) * t * t); if (hit) game.dropAt = simTime; return hit; };
 const DROPS = { rock: { shield: 36, hull: 22, blast: 14, lance: 7, scatter: 6, backdraft: 6, sledge: 5, life: 0.4 }, magpie: { shield: 30, hull: 20, blast: 14, lance: 8, scatter: 7, backdraft: 7, sledge: 6, life: 0.75 }, courier: { blast: 16, lance: 11, scatter: 11, backdraft: 10, sledge: 9, shield: 16, hull: 18, life: 0.75 } }; // life: a quarter of what it was. The owner picked up eleven extra ships in one run; about three is wanted, and the Dredger leaves one of them
 addEventListener('keydown', e => {
+  if (CTL.on) { CTL.key(e); return; } // on a PC every key can be changed: controls.js. What follows is for a keyboard on a tablet
   if (KEYMAP[e.code]) {
     if (game.title) { if (!e.repeat) { setBot('off'); startRun(); } e.preventDefault(); return; }
     if (game.state === 'pick') { if (!e.repeat) pickKey(e.code); e.preventDefault(); return; }
@@ -480,6 +499,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyB' && !e.repeat) { if (DEV) cycleBot(); }
   else if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) setPaused(!paused);
 });
+function capWord(t, x, y) { ctx.font = '700 9px ' + FONT; if (x === undefined) return ctx.measureText(t).width; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, y); ctx.textAlign = 'left'; } // the letters of a key in the plain look, see keyCap
 function pickKey(code) {
   const pk = game.pick; if (!pk || pk.chosen >= 0) return;
   const n = pk.cards.length;
@@ -488,8 +508,8 @@ function pickKey(code) {
   else if (code === 'ArrowRight' || code === 'KeyD') pk.sel = pk.sel === 3 ? n - 1 : Math.min(n - 1, pk.sel + 1);
   else if (code === 'Space') choosePick(pk.sel);
 }
-addEventListener('keyup', e => { if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = false; e.preventDefault(); } });
-addEventListener('blur', () => { keys.left = keys.right = keys.up = keys.fire = false; stick = null; dropButtons(); });
+addEventListener('keyup', e => { if (CTL.on) { CTL.keyUp(e); return; } if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = false; e.preventDefault(); } });
+addEventListener('blur', () => { keys.left = keys.right = keys.up = keys.fire = false; stick = null; dropButtons(); if (CTL.on) CTL.blur(); });
 
 const canvas = document.getElementById('c');   // top layer: ship, weapons, HUD; also takes all input
 let ctx = canvas.getContext('2d'); // let: a skin points it at a picture of its own for a moment, see K.on in skin.js
@@ -515,6 +535,7 @@ function buttonAt(x, y) {
   return null;
 }
 canvas.addEventListener('pointerdown', e => {
+  if (CTL.pointerDown(e)) return; // the buttons of a mouse on a PC
   if (autoPaused) setPaused(false); // a touch wakes the game from an automatic pause
   if (paused) return;
   if (e.pointerType === 'touch') touchUI = true;
@@ -563,7 +584,7 @@ const STATS = {}; // running counts of every kind of event, for the bot's batch 
 // ---------- sound ----------
 const SOUND = window.THRUST_SOUND;
 for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(ev, e => SOUND.unlock(e), true); // browsers only start audio after a touch or a key, and Safari on the iPad only counts the finger lifting, not landing
-addEventListener('keydown', e => { SOUND.unlock(e); if (e.code === 'KeyM' && !e.repeat) SOUND.setMuted(!SOUND.muted); }, true);
+addEventListener('keydown', e => { SOUND.unlock(e); if (e.code === 'KeyM' && !e.repeat && !CTL.on) SOUND.setMuted(!SOUND.muted); }, true);
 // A sound at a place in the world: panned by where it is on screen, quieter with distance. No place given = at the ship.
 function sfx(name, x, y, o) {
   if (paused || document.hidden || game.title || SHOW) return; // also keeps fast bot runs, tests and the start screen silent
@@ -618,7 +639,7 @@ function logStep(bits, sdx, sdy, level) {
   chunk.x.push(Math.round(ship.x)); chunk.y.push(Math.round(ship.y));
   chunk.vx.push(Math.round(ship.vx)); chunk.vy.push(Math.round(ship.vy));
   chunk.sx.push(sdx); chunk.sy.push(sdy); chunk.th.push(Math.round(level * 100));
-  if (bits || Math.abs(ship.vx) + Math.abs(ship.vy) > 5) chunk.active = true;
+  if (bits & ~64 || Math.abs(ship.vx) + Math.abs(ship.vy) > 5) chunk.active = true;
   const k = chunk.bits.length;
   if (k % 30 === 0) { // four times a second: where every enemy is, and the ship's gauges
     for (const e of enemies) chunk.foes.push(k, e.id, e.kind === 'hound' ? 0 : e.kind === 'sentry' ? 1 : e.kind === 'burr' ? 2 : e.kind === 'magpie' ? 3 : e.kind === 'kiln' ? 4 : e.kind === 'anchor' ? 5 : FOES[e.kind] ? FOES[e.kind].no : 6, Math.round(e.x), Math.round(e.y), e.kind === 'hound' ? (e.stun > 0 ? 1 : 0) : e.kind === 'burr' ? (e.fold > 0 ? 1 : 0) : e.kind === 'magpie' ? (e.state === 'jump' ? 1 : 0) : (e.state === 'tell' ? 2 : e.state === 'vent' ? 3 : FOES[e.kind] && FOES[e.kind].mark ? FOES[e.kind].mark(e) : 0));
@@ -696,7 +717,7 @@ function flushLog(leaving) {
     bits: c.bits, a: c.a, x: c.x, y: c.y, vx: c.vx, vy: c.vy, sx: c.sx, sy: c.sy, th: c.th, foes: c.foes, st: c.st, events };
   if (!LOG.headerSent) {
     LOG.headerSent = true;
-    out.header = { v: 5, game: true, lab: LAB || undefined, start: START > 1 ? START : undefined, pilot: PILOT, started: new Date().toISOString(), device: DEVICE, standalone: STANDALONE,
+    out.header = { v: 5, game: true, lab: LAB || undefined, start: START > 1 ? START : undefined, pilot: PILOT, started: new Date().toISOString(), device: DEVICE, controls: CTL.report(), standalone: STANDALONE,
       screenPx: [screen.width, screen.height], ua: navigator.userAgent,
       screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], touchPoints: navigator.maxTouchPoints || 0,
       world: [WORLD_W, WORLD_H], view: [VIEW_W, VIEW_H], stepsPerSecond: STEPS_PER_SECOND, solidRocks: true,
@@ -720,7 +741,7 @@ function setPaused(v, auto) {
   if (v === paused) return;
   paused = v; autoPaused = v && !!auto; idleSteps = 0;
   pageButtons();
-  keys.left = keys.right = keys.up = keys.fire = false; stick = null; btnPtr.fire = btnPtr.special = null;
+  keys.left = keys.right = keys.up = keys.fire = false; stick = null; btnPtr.fire = btnPtr.special = null; if (CTL.on) CTL.release();
   SOUND.hush(paused || document.hidden, document.hidden ? 'hidden' : autoPaused ? 'autopause' : 'pause');
   if (paused) flushLog();
   else stepCount += 1200; // leaves a gap in the step numbers so the analysis sees two separate stretches
@@ -741,7 +762,7 @@ function syncMenu() {
     box.style.display = game.title || !game.wave ? 'none' : '';
     box.innerHTML = '<b>' + esc(T.name ? tr('msg.wave', { wave: waveLabel(), name: T.name }) : waveLabel()) + '</b><span>' + esc(T.line || tr('menu.collect', { n: game.quota })) + '</span>' + T.more.concat(tips).map(s => '<i>' + esc(s) + '</i>').join('');
   }
-  document.getElementById('mHelp').innerHTML = trGaps(touchUI ? tr('menu.help.touch') : tr('menu.help.keys') + (langsOffered().length > 1 ? '  ' + tr('menu.help.lang') : '') + (DEV ? '  ' + tr('menu.help.dev') : '')) + (DEV ? '<br>' + SOUND.health() : ''); // how the sound is doing, for whoever has the workshop tools on
+  CTL.sync(); document.getElementById('mHelp').innerHTML = trGaps(touchUI ? tr('menu.help.touch') : (langsOffered().length > 1 ? tr('menu.help.lang') : '') + (DEV ? '  ' + tr('menu.help.dev') : '')) + (DEV ? '<br>' + SOUND.health() : ''); // how the sound is doing, for whoever has the workshop tools on
   document.getElementById('mLangV').textContent = LANG.name; document.getElementById('mSndV').textContent = tr('menu.snd.' + SOUND.status); document.getElementById('mSndCopy').textContent = tr('menu.snd.copy'); document.getElementById('mSndText').style.display = '';
   THRUST_MUSIC.rest(paused && !autoPaused && !BENCH_N ? P.music / 100 : 0, P.volume / 100); // the piece for the pause menu, see music-kit.js
 }
@@ -1089,7 +1110,7 @@ function retryWave() { // after the hull is destroyed: same wave again; the scor
 }
 function startRun(attract) {
   for (const r of rocks) logEvent({ k: 'gone', id: r.id });
-  if (game.title) { keys.up = keys.fire = false; specialQueued = altQueued = alt2Queued = cycleQueued = false; } // the showcase lets go of the controls
+  if (game.title) { keys.up = keys.fire = false; specialQueued = altQueued = alt2Queued = cycleQueued = false; kindQueued = ''; } // the showcase lets go of the controls
   game.title = !!attract; UP = {}; game.sat = null; game.pick = null; game.ramCount = 0; game.weld = 0; game.magPart = 0;
   game.wtypes = {}; game.bag = []; game.bossBag = []; game.won = false; game.shipBonus = 0;
   game.run = { rocks: 0, kills: 0, t: 0, bestMult: 1 }; game.bestAtStart = game.best; game.newBest = false;
@@ -1098,7 +1119,7 @@ function startRun(attract) {
   const late = START > 1 && !attract, asked = late && /[?&]cards=/.test(location.search), dealt = !late ? null : asked ? ['asked'] : dealCards(START - 1); // fitted before the shield is filled. ?start=11&cards=keel,spear:rare: these cards, not dealt ones, to go on with a run that was broken off
   ship.x = WORLD_W / 2; ship.y = WORLD_H / 2; ship.vx = ship.vy = 0; ship.a = -Math.PI / 2;
   ship.shield = shieldMax(); ship.hull = 100; ship.ammo = 1; ship.flash = ship.shieldFlash = 0;
-  ship.alt = { type: 'lance', n: LAB && !attract ? 0 : 2 }; ship.alt2 = { type: 'lance', n: 0 }; ship.rack = []; game.rackGone = game.rackT = game.slotT = undefined; cycleQueued = false; ship.altWait = ship.altWait2 = 0; gearReset(); ship.od = 0; ship.dry = false; lances = [];
+  ship.alt = { type: 'lance', n: LAB && !attract ? 0 : 2 }; ship.alt2 = { type: 'lance', n: 0 }; ship.rack = []; game.rackGone = game.rackT = game.slotT = undefined; cycleQueued = false; kindQueued = ''; ship.altWait = ship.altWait2 = 0; gearReset(); ship.od = 0; ship.dry = false; lances = [];
   if (LAB && !attract) { for (const id of LAB_KIT) fitCard(id, 0); labFit(); ship.shield = shieldMax(); } // about what a pilot has fitted by wave 12
   if (asked) { labFit(); ship.shield = shieldMax(); }
   WAKE.reset(); game.wave = LAB && !attract ? LAB_FROM - 1 : late ? START - 1 : 0; game.score = 0; game.deaths = 0; game.lives = 3; game.over = false; trail.length = 0;
@@ -2088,6 +2109,7 @@ function step(dt) {
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     if (turn) ship.a += turn * rad(P.turnRate) * dt;
   }
+  if (alive && !stick && CTL.on) { const at = CTL.steer(dt); if (at) { bits |= 64; [sdx, sdy] = at; } } // the mouse has the heading. In the recording: the cursor, in points of the screen from the ship
   if (stick) {
     const r = P.stickRadius;
     let dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.hypot(dx, dy);
@@ -2225,6 +2247,7 @@ function step(dt) {
   if (ship.altWait2 > 0) ship.altWait2 -= dt;
   if (altQueued) { altQueued = false; if (alive) slotFire(0, ca, sa); } // the two pickup weapons
   if (alt2Queued) { alt2Queued = false; if (alive) slotFire(1, ca, sa); }
+  if (kindQueued) { const t = kindQueued; kindQueued = ''; if (alive) slotKind(t, ca, sa); }
   if (cycleQueued) { cycleQueued = false; if (alive) slotCycle(); } // after the shots: a shot asked for in the same instant is still the old weapon's
   for (let i = fx.length - 1; i >= 0; i--) { fx[i].age += dt; if (fx[i].age >= fx[i].life) fx.splice(i, 1); }
   for (let i = lances.length - 1; i >= 0; i--) { lances[i].age += dt; if (lances[i].age >= lances[i].life) lances.splice(i, 1); }
@@ -2492,8 +2515,8 @@ function step(dt) {
   else cam.zoom += (targetZoom - cam.zoom) * (1 - Math.exp(-dt / P.zoomInTime));
   if (waveNow().camera) waveNow().camera(dt); // a wave may move the view itself: the Sleeper's chase, see sleeper.js
 
-  logStep(bits, sdx, sdy, level);
-  if (bits) idleSteps = 0;
+  CTL.note(); logStep(bits, sdx, sdy, level);
+  if (bits & ~64) idleSteps = 0; // a cursor that rests somewhere is nobody at the controls. One that moves is: CTL.steer
   else if (!SHOW && ++idleSteps >= AUTO_PAUSE_SECONDS * STEPS_PER_SECOND) setPaused(true, true);
 }
 
@@ -3198,7 +3221,7 @@ function draw() {
     ctx.fillStyle = 'rgba(11,14,19,' + (SMALL.on && !autoPaused ? 0.86 : 0.55) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#cfd8e3'; ctx.font = '600 28px ' + FONT;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    if (autoPaused && !skin('idle')) { ctx.fillText(tr('auto.title'), W / 2, H / 2); ctx.font = '15px ' + FONT; ctx.fillText(tr('auto.go'), W / 2, H / 2 + 34); }
+    if (autoPaused && !skin('idle')) { ctx.fillText(tr('auto.title'), W / 2, H / 2); ctx.font = '15px ' + FONT; ctx.fillText(tr(CTL.on && !touchUI ? 'auto.go.pc' : 'auto.go'), W / 2, H / 2 + 34); }
     ctx.textAlign = 'left';
   }
 
@@ -3214,6 +3237,7 @@ function draw() {
     ctx.fillStyle = on ? 'rgba(255,180,84,0.85)' : 'rgba(207,216,227,0.6)';
     ctx.beginPath(); ctx.arc(kx, ky, 14 + 8 * ship.level, 0, 6.2832); ctx.fill();
   }
+  CTL.frame(); // the aiming mark of the mouse
 }
 
 // The Kiln's ports, drawn over its model: dead ones are dark and smoking, the open one burns, the next one warms up.
@@ -3516,7 +3540,7 @@ function drawHud(UW, UH, speed) {
   if (up('parting') && isFinite(lastAll())) { ctx.fillStyle = COL.dim; ctx.font = '600 10px ' + FONT; ctx.fillText(tr('hud.parting', { n: lastLeft(), all: lastAll() }), rowX + 4, 74.5); } // how many last shots will still go off twice in this wave
   { let x = 14; for (const i of [0, 1]) { // the two pickup weapons, each with its key
     const S = slotOf(i), on = S.n > 0, col = on ? (game.barFlash === S.type && game.barFlashT > 0 && Math.sin(game.barFlashT * 22) > 0 ? '#ffffff' : PICK[S.type].col) : 'rgba(143,163,184,0.45)', text = on ? armName(S.type).toUpperCase() + '  \u00d7 ' + S.n : tr('hud.empty');
-    if (!touchUI) { ctx.strokeStyle = 'rgba(143,163,184,' + (on ? 0.7 : 0.35) + ')'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, 84.5, 13, 13); ctx.fillStyle = on ? '#cfd8e3' : 'rgba(143,163,184,0.45)'; ctx.font = '700 9px ' + FONT; ctx.textAlign = 'center'; ctx.fillText(SLOT_KEY[i], x + 7, 91.5); ctx.textAlign = 'left'; x += 20; }
+    if (!touchUI && CTL.sign(i)) x += 7 + keyCap(ctx, CTL.sign(i), x + 0.5, 91.5, 13, on ? '#cfd8e3' : 'rgba(143,163,184,0.45)', capWord);
     ctx.fillStyle = col; ctx.font = (on ? '700 11px ' : '600 10px ') + FONT; ctx.fillText(text, x, 91.5); x += ctx.measureText(text).width + 16; } }
   const low = !touchUI && ship.rack.length ? 30 : 0; if (low) drawRackKeys(ctx, 14, 116);
   ctx.fillStyle = 'rgba(143,163,184,0.6)'; ctx.font = '10px ' + FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -3579,10 +3603,10 @@ function drawTitle() {
   else if (game.best > 0) ctx.fillText(tr(game.bestWave ? 'title.bestwave' : 'title.best', { n: num(game.best), wave: game.bestWave }), W / 2, H * 0.60);
   ctx.globalAlpha = 0.55 + 0.45 * Math.sin(t * 3.2);
   ctx.fillStyle = '#ffd9a0'; ctx.font = '600 22px ' + FONT;
-  ctx.fillText(tr(DEVICE === 'desktop' && !touchUI ? 'title.start.keys' : 'title.start.touch'), W / 2, H * 0.70);
+  ctx.fillText(tr('title.start' + CTL.way()), W / 2, H * 0.70);
   ctx.globalAlpha = 1;
   ctx.fillStyle = COL.dim; ctx.font = '13px ' + FONT;
-  { const t = tr(DEVICE === 'desktop' && !touchUI ? 'title.help.keys' : 'title.help.touch'); fitType(t, W - 24); ctx.fillText(t, W / 2, H - 26 - safeB); }
+  { const t = touchUI ? tr('title.help.touch') : CTL.help('    '); fitType(t, W - 24); ctx.fillText(t, W / 2, H - 26 - safeB); }
   ctx.textAlign = 'left';
 }
 function wrapText(text, x, y, maxW, lh, room) { // room: how high all lines together may be. A longer text gets smaller type
@@ -3635,7 +3659,7 @@ function drawPick() {
   ctx.lineWidth = sel || got ? 3 : 1.5; ctx.strokeStyle = got ? '#ffffff' : sel ? '#ffb454' : '#364355'; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w, b.h);
   ctx.fillStyle = COL.hull; ctx.font = '600 15px ' + FONT; const text = tr((ship.hull >= 95 ? 'pick.skip' : 'pick.patch') + (pk.cards.length ? '' : '.only')); fitType(text, b.w - 16); ctx.fillText(text, b.x + b.w / 2, b.y + b.h / 2 + 1);
   ctx.globalAlpha = 1;
-  if (!touchUI && ready && pk.chosen < 0) { ctx.fillStyle = COL.dim; ctx.font = '13px ' + FONT; ctx.fillText(tr(pk.cards.length ? 'pick.keys' : 'pick.keys.none'), W / 2, b.y + b.h + (H < 500 ? 16 : 26)); }
+  if (!touchUI && ready && pk.chosen < 0) { ctx.fillStyle = COL.dim; ctx.font = '13px ' + FONT; ctx.fillText(tr('pick' + CTL.way() + (pk.cards.length ? '' : '.none')), W / 2, b.y + b.h + (H < 500 ? 16 : 26)); }
   if (touchUI && ready && pk.chosen < 0) { ctx.fillStyle = COL.dim; ctx.font = '14px ' + FONT; ctx.fillText(tr(pk.armed ? 'pick.touch.again' : pk.cards.length ? 'pick.touch' : 'pick.touch.none'), W / 2, b.y + b.h + (H < 500 ? 16 : 26)); }
   ctx.textAlign = 'left';
 }
@@ -3658,13 +3682,13 @@ function drawDead() {
     ctx.textAlign = 'center';
     ownedRow(W / 2, y0 + 132 + rows.length * 24 + 16, 22, 0.9);
     if (game.timer <= 0) { ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300); ctx.fillStyle = '#ffd9a0'; ctx.font = '600 18px ' + FONT;
-      ctx.fillText(tr(touchUI ? 'over.go.touch' : 'over.go.keys'), W / 2, y0 + 132 + rows.length * 24 + 62 + ownedTwo()); ctx.globalAlpha = 1; }
+      ctx.fillText(tr('over.go' + CTL.way()), W / 2, y0 + 132 + rows.length * 24 + 62 + ownedTwo()); ctx.globalAlpha = 1; }
   } else {
     ctx.fillStyle = '#eef3f9'; ctx.font = '700 34px ' + FONT; ctx.fillText(tr('dead.title'), W / 2, H / 2 - 34);
     const n = game.lives, x0 = W / 2 - (n - 1) * 15;
     for (let i = 0; i < Math.min(n, 12); i++) shipIcon(x0 + i * 30, H / 2 + 10, 11, '#9fe8b0');
     ctx.fillStyle = '#9fe8b0'; ctx.font = '600 15px ' + FONT; ctx.fillText(tr('dead.left', { n }), W / 2, H / 2 + 42);
-    if (game.timer <= 0) { ctx.fillStyle = '#cfd8e3'; ctx.font = '16px ' + FONT; ctx.fillText(tr(touchUI ? 'dead.go.touch' : 'dead.go.keys'), W / 2, H / 2 + 76); }
+    if (game.timer <= 0) { ctx.fillStyle = '#cfd8e3'; ctx.font = '16px ' + FONT; ctx.fillText(tr('dead.go' + CTL.way()), W / 2, H / 2 + 76); }
   }
   ctx.textAlign = 'left';
 }
@@ -3691,7 +3715,7 @@ function drawWon() {
   ctx.textAlign = 'center';
   ownedRow(W / 2, y0 + 150 + rows.length * 24 + 16, 22, 0.9);
   if (game.timer <= 0) { ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300); ctx.fillStyle = '#ffd9a0'; ctx.font = '600 18px ' + FONT;
-    ctx.fillText(tr(touchUI ? 'won.go.touch' : 'won.go.keys'), W / 2, y0 + 150 + rows.length * 24 + 62 + ownedTwo()); }
+    ctx.fillText(tr('won.go' + CTL.way()), W / 2, y0 + 150 + rows.length * 24 + 62 + ownedTwo()); }
   ctx.globalAlpha = 1; ctx.textAlign = 'left';
 }
 function drawLoading(p) {
@@ -3764,6 +3788,7 @@ for (const p of PARAMS) {
   top.append(lab, val); row.append(top, inp); rowsEl.append(row);
   inputs[p.k] = { inp, val, p };
 }
+CTL.start(); // the keys and the mouse of a PC, see controls.js
 updateDerived(); syncMenu();
 function togglePanel() {
   panel.classList.toggle('closed');

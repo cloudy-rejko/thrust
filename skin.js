@@ -4,7 +4,7 @@
 // How something new gets its place in it: design/ui-handover.md.
 //
 // Parts a skin may have, each called with ctx as the game left it and put back afterwards:
-//   hud(UW, UH, speed)  map(x, y, w, h)  glass(x, y, w, h)  arrow(o)  aim(col)  touch(buttons)  stick(o)  banner(alpha)  hint(id, alpha)
+//   hud(UW, UH, speed)  map(x, y, w, h)  glass(x, y, w, h)  arrow(o)  aim(col)  sight(x, y, o)  touch(buttons)  stick(o)  banner(alpha)  hint(id, alpha)
 //   (besides these: warm(), which makes the pictures that play will need and that are kept, and under(x), how far down from the top the skin's hud reaches at x, for K.edge)
 //   tip(c, d)  cue(c, x, y, o)  float(p, x, y, f)  mult(x, y)  title()  pick()  dead()  won()  idle()  load(share)
 // and besides: css (for the pause menu and the two page buttons), dress() after the menu is filled, on() when it is put on.
@@ -163,7 +163,7 @@ const K = {
 
   // ----- what is to be shown. The skins draw this and decide nothing of it themselves -----
   hud() {
-    const cap = capDrain() > 0, slot = i => { const S = slotOf(i), on = S.n > 0; return { on, type: S.type, n: S.n, key: SLOT_KEY[i], name: on ? armName(S.type).toUpperCase() : tr('hud.empty'), col: PICK[S.type].col, rgb: PICK[S.type].rgb, hot: on && K.flash(S.type) }; };
+    const cap = capDrain() > 0, slot = i => { const S = slotOf(i), on = S.n > 0; return { on, type: S.type, n: S.n, key: CTL.sign(i), name: on ? armName(S.type).toUpperCase() : tr('hud.empty'), col: PICK[S.type].col, rgb: PICK[S.type].rgb, hot: on && K.flash(S.type) }; };
     return { lives: game.lives, shield: clamp(ship.shield / shieldMax(), 0, 1), hull: clamp(ship.hull / 100, 0, 1), low: ship.hull < 30, ammo: ship.ammo, charge: cap ? clamp(ship.charge / 100, 0, 1) : null,
       notes: [up('dividend') && [tr('hud.rams', { n: game.ramCount, all: cv('dividend') }), ''], (up('forge') || up('smith')) && (forgeOpen() ? up('smith') && [tr('hud.smith', { n: GEAR.smith, all: cv('smith') }), ''] : [tr('hud.forged'), '#ffb066']), up('parting') && isFinite(lastAll()) && [tr('hud.parting', { n: lastLeft(), all: lastAll() }), '']].filter(Boolean), // small words after the Blasts: [text, colour or ''], a new one is one more entry
       slots: [slot(0), slot(1)], rack: ship.rack.map(S => ({ type: S.type, n: S.n, col: PICK[S.type].col, rgb: PICK[S.type].rgb, hot: K.flash(S.type) })),
@@ -191,15 +191,15 @@ const K = {
       const short = b.h < 260 && !SMALL.on, up2 = u.was >= 0; draw({ u, i, b, q, R, got, gone: pk.chosen >= 0 && !got, sel: pk.sel === i && ready && (pk.armed || !touchUI), t: pk.t, out: pk.chosen >= 0 ? 0.45 - pk.doneT : 0, short, pips, rarity: tr(u.of ? 'pick.step' : 'rarity.' + R.name).toUpperCase(),
         step: u.way ? short ? '' : tr('pick.fork') : up2 ? short ? tr('pick.upgrade.short', { to: tr('rarity.' + R.name + '.to').toUpperCase() }) : tr('pick.upgrade', { from: tr('rarity.' + RARITY[u.was].name + '.from'), to: tr('rarity.' + R.name + '.to') }) : '' }); });
     const b = L[3], n = pk.cards.length; return { b, top: (L[0] || { y: b.y - 70 }).y, n, ready, t: pk.t, sel: pk.sel === 3 && ready && (pk.armed || !touchUI), got: pk.chosen === 3, gone: pk.chosen >= 0 && pk.chosen !== 3, head: tr('pick.clear', { wave: waveLabel() }), sub: tr(n ? 'pick.one' : 'pick.none'), all: n ? '' : tr('pick.all'),
-      patch: tr((ship.hull >= 95 ? 'pick.skip' : 'pick.patch') + (n ? '' : '.only')), foot: !ready || pk.chosen >= 0 ? '' : tr(touchUI ? pk.armed ? 'pick.touch.again' : n ? 'pick.touch' : 'pick.touch.none' : n ? 'pick.keys' : 'pick.keys.none'), wait: ready ? 0 : 1 - pk.t / 0.7 };
+      patch: tr((ship.hull >= 95 ? 'pick.skip' : 'pick.patch') + (n ? '' : '.only')), foot: !ready || pk.chosen >= 0 ? '' : touchUI ? tr(pk.armed ? 'pick.touch.again' : n ? 'pick.touch' : 'pick.touch.none') : tr('pick' + CTL.way() + (n ? '' : '.none')), wait: ready ? 0 : 1 - pk.t / 0.7 };
   },
   ending(won) { // the last screens: title, score, rows of [what, how much, good]
     const time = Math.floor(game.run.t / 60) + ':' + String(Math.floor(game.run.t % 60)).padStart(2, '0'), tail = [[tr('end.rocks'), num(game.run.rocks)], [tr('end.kills'), num(game.run.kills)], [tr('end.chain'), '\u00d7' + game.run.bestMult], [tr('end.time'), time]], best = { text: game.newBest ? tr('end.newbest') : tr('end.best', { n: num(game.best) }), best: !!game.newBest }, go = game.timer <= 0;
-    if (!won) return { title: tr('over.title'), sub: '', score: game.score, best, rows: [[tr('end.wave'), game.wave], ...tail], go: go ? tr(touchUI ? 'over.go.touch' : 'over.go.keys') : '' };
-    const ships = Math.max(0, game.lives - 1); return { title: tr('won.title'), sub: tr('won.sub'), score: Math.round(game.scoreBefore + game.shipBonus * clamp((game.wonT - 1.2) / 1.2, 0, 1)), best, t: game.wonT, go: go ? tr(touchUI ? 'won.go.touch' : 'won.go.keys') : '',
+    if (!won) return { title: tr('over.title'), sub: '', score: game.score, best, rows: [[tr('end.wave'), game.wave], ...tail], go: go ? tr('over.go' + CTL.way()) : '' };
+    const ships = Math.max(0, game.lives - 1); return { title: tr('won.title'), sub: tr('won.sub'), score: Math.round(game.scoreBefore + game.shipBonus * clamp((game.wonT - 1.2) / 1.2, 0, 1)), best, t: game.wonT, go: go ? tr('won.go' + CTL.way()) : '',
       rows: [[tr('won.flight'), num(game.scoreBefore)], [tr('won.ships'), ships + ' \u00d7 ' + num(SHIP_BONUS) + ' = +' + num(game.shipBonus), true], ...tail] };
   },
-  title() { const keysUI = DEVICE === 'desktop' && !touchUI; return { line: tr('title.line'), start: tr(keysUI ? 'title.start.keys' : 'title.start.touch'), help: tr(keysUI ? 'title.help.keys' : 'title.help.touch'), note: LAB ? tr('title.lab') : PRACTICE ? tr('title.practice', { n: START }) : game.best > 0 ? tr(game.bestWave ? 'title.bestwave' : 'title.best', { n: num(game.best), wave: game.bestWave }) : '' }; },
+  title() { return { line: tr('title.line'), start: tr('title.start' + CTL.way()), help: touchUI ? tr('title.help.touch') : CTL.help('    '), note: LAB ? tr('title.lab') : PRACTICE ? tr('title.practice', { n: START }) : game.best > 0 ? tr(game.bestWave ? 'title.bestwave' : 'title.best', { n: num(game.best), wave: game.bestWave }) : '' }; },
   owned() { return UPGRADES.filter(u => up(u.id) > 0).map(u => { const g = ranksOf(u.id); return { id: u.id, q: Math.max(...g), col: RARITY[Math.max(...g)].col, ranks: deepened(u.id) ? [g[0], g[0]].map(q => RARITY[q].col) : [] }; }); }, // two marks under a card that has gone a step deeper
   ownedHud(UW) { if (SMALL.on) return; // the same row in the hud. On a phone it stands between the weapons and the rack, and gives way when either gets wider
     let cx = UW / 2, room = 1e9; if (H < 500 && touchUI) { const q = buttons().cycle, l = 176, r = ship.rack.length ? q.x - q.r - safeL - 64 - (ship.rack.length - 1) * 52 : UW / 2 + 260, w = Math.max(150, r - l); if (Math.min(K.owned().length, 20) * 26 > 2 * Math.min(cx - l, r - cx)) { cx = l + w / 2; room = w; } }

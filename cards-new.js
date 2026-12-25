@@ -144,7 +144,7 @@ function gearGlow(c) { // with the ship, whether the engine runs or not
 // The cycle button (F) puts the next weapon on the second button and what was there at the end of the rack. The first button is never
 // changed by it: that is the one weapon a pilot can fire without looking. There is no upper limit on shots.
 const SLOT = { lance: 2, scatter: 3, backdraft: 2, sledge: 1 }; // how many shots a pickup of each kind brings
-const SLOT_KEY = ['C', 'V'], RACK_KEY = 'F', REFILL_WAIT = 0.6, inSlot = t => t in SLOT, slotOf = i => i ? ship.alt2 : ship.alt; // REFILL_WAIT: a button that has just changed by itself does not fire for this long, or a second tap would waste a shot of the new weapon
+const REFILL_WAIT = 0.6, inSlot = t => t in SLOT, slotOf = i => i ? ship.alt2 : ship.alt; // REFILL_WAIT: a button that has just changed by itself does not fire for this long, or a second tap would waste a shot of the new weapon
 const armName = t => tr('arm.' + t);
 const rackNow = () => ship.rack.map(s => [s.type, s.n]); // for the recording
 function slotSet(i, t, n) { const s = { type: t, n }; if (i) ship.alt2 = s; else ship.alt = s; return s; }
@@ -185,6 +185,12 @@ function slotCycle() { // never fires, and never brings the Lance: that is never
   const out = ship.alt2, next = ship.rack.shift(); ship.rack.push(out); ship.alt2 = next; game.rackT = simTime; slotFlash(1); sfx('rackSwap', null, null, { v: 0.7 });
   logEvent({ k: 'cycle', type: next.type, n: next.n, out: out.type, rack: rackNow() });
 }
+function slotKind(t, ca, sa) { // the key of one weapon, on a PC: fires it from the button it is on. From the rack it comes to the second button first, as if F had been pressed often enough, and is bound by the rest of that button like everything there: quicker to ask for than with F and V, but nothing F and V could not do
+  const i = [0, 1].find(q => slotOf(q).n > 0 && slotOf(q).type === t); if (i !== undefined) { slotFire(i, ca, sa); return; }
+  if (!ship.rack.some(s => s.type === t && s.n > 0) || ship.altWait2 > 0) return; const out = ship.alt2.type;
+  while (ship.alt2.type !== t) { ship.rack.push(ship.alt2); ship.alt2 = ship.rack.shift(); } game.rackT = simTime; slotFlash(1); sfx('rackSwap', null, null, { v: 0.7 });
+  logEvent({ k: 'cycle', type: t, n: ship.alt2.n, out, rack: rackNow(), kind: 1 }); if (KIND_FIRES) slotFire(1, ca, sa);
+}
 let firedLeft = 0, firedBy = 0; // for the recording: shots left, and which button
 const armKnown = t => LAB || START > 1 || !!(game.run.fired && (t === 'any' || game.run.fired[t])); // has this weapon been fired in this run? A card for one the player has never used would say nothing to them
 function slotFire(i, ca, sa) {
@@ -223,7 +229,7 @@ function drawRackTouch(c, b) { // the cycle button and what is waiting. A small 
   c.textAlign = 'left';
 }
 function drawRackKeys(c, x, y) { // the same for a keyboard, under the two weapons at the upper left
-  c.strokeStyle = 'rgba(143,163,184,0.7)'; c.lineWidth = 1; c.strokeRect(x + 0.5, y - 6.5, 13, 13); c.fillStyle = '#cfd8e3'; c.font = '700 9px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(RACK_KEY, x + 7, y + 0.5);
+  const key = CTL.first('cycle'), w = key ? keyCap(c, key, x + 0.5, y + 0.5, 13, '#cfd8e3', capWord) : 0; x += Math.max(0, w - 13);
   cycleGlyph(c, x + 27, y, 5.5, '#cfd8e3');
   ship.rack.forEach((S, i) => armChip(c, S, x + 64 + i * 51, y, i === 0)); c.textAlign = 'left';
 }
