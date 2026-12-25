@@ -371,8 +371,8 @@ function slShip(e, dt) {
 function slRam(e, c) {
   const rx = ship.vx - c.vx, ry = ship.vy - c.vy, v = Math.hypot(rx, ry), hard = v + ramEase(), vn = rx * c.nx + ry * c.ny; if (c.knot) { slKnotRam(e, c, v, hard); return; } c.wait = 0.3; if (ship.sledge > 0) sledgeStop();
   if (vn < 0) { ship.vx -= 1.7 * vn * c.nx; ship.vy -= 1.7 * vn * c.ny; } const out = (ship.vx - c.vx) * c.nx + (ship.vy - c.vy) * c.ny; if (out < 220) { ship.vx += (220 - out) * c.nx; ship.vy += (220 - out) * c.ny; } // back out the way it came
-  if (hard < SLEEP.half) { hurtShip(Math.max(0.5, P.shieldCost * Math.min(v, 200) / 100)); sfx(c.gill ? 'slLouvreHit' : 'slTwang', null, null, { v: 0.6 }); foeSay(tr('say.sleeper'), '#ffd6a0'); logEvent({ k: c.gill ? 'gillhit' : 'cablehit', by: 'slow', v: Math.round(v), left: Math.round(c.hp) }); return; }
-  hurtShip(ramCost()); limpetScrape(); game.jolt = Math.max(game.jolt || 0, 0.12); if (!(c.gill ? slGillRam(e, c, hard, v) : slHit(e, c, hard >= SLEEP.ram ? SLEEP.hp : SLEEP.hp / 2, 'ram', v))) burst(c.x, c.y, 24, 480, '#d8ffe8', 0.7); else hingeOn(v);
+  if (hard < SLEEP.half) { hurtShip(Math.max(0.5, P.shieldCost * Math.min(v, 200) / 100), 'bounce:machine'); sfx(c.gill ? 'slLouvreHit' : 'slTwang', null, null, { v: 0.6 }); foeSay(tr('say.sleeper'), '#ffd6a0'); logEvent({ k: c.gill ? 'gillhit' : 'cablehit', by: 'slow', v: Math.round(v), left: Math.round(c.hp) }); return; }
+  hurtShip(ramCost(), 'ram:boss'); limpetScrape(); game.jolt = Math.max(game.jolt || 0, 0.12); if (!(c.gill ? slGillRam(e, c, hard, v) : slHit(e, c, hard >= SLEEP.ram ? SLEEP.hp : SLEEP.hp / 2, 'ram', v))) burst(c.x, c.y, 24, 480, '#d8ffe8', 0.7); else hingeOn(v);
 }
 const SLWALL = { d: 0, nx: 0, ny: 0 }, SLDRUM = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, block: 0 };
 function slWalls(e, near, dt) { // out of every plate it is in; true if it touched one
@@ -1022,9 +1022,9 @@ function slKnotBreak(e, k, by, v) {
 }
 function slKnotRam(e, k, v, hard) { // fast enough and the ship goes clean through it, along the wall. Otherwise it bounces off
   const S = SLEEP.nap, by = ship.sledge > 0 ? 'sledge' : 'ram', need = slKnotNeed(k); k.wait = 0.35; if (ship.sledge > 0) sledgeStop(); limpetScrape();
-  if (hard >= need) { hurtShip(ramCost(4)); if (slKnotHit(e, k, S.hp, by, v)) { ship.vx *= 0.88; ship.vy *= 0.88; hingeOn(v); return; } }
+  if (hard >= need) { hurtShip(ramCost(4), 'ram:boss'); if (slKnotHit(e, k, S.hp, by, v)) { ship.vx *= 0.88; ship.vy *= 0.88; hingeOn(v); return; } }
   const vn = ship.vx * k.nx + ship.vy * k.ny; if (vn < 0) { ship.vx -= 1.6 * vn * k.nx; ship.vy -= 1.6 * vn * k.ny; } const out = ship.vx * k.nx + ship.vy * k.ny; if (out < 170) { ship.vx += (170 - out) * k.nx; ship.vy += (170 - out) * k.ny; } if (hard >= need) return;
-  hurtShip(ramCost(4)); game.jolt = Math.max(game.jolt || 0, 0.1); if (hard < S.half) { sfx('slDull'); foeSay(tr('say.sleeper'), '#ffd6a0'); logEvent({ k: 'knothit', i: k.i, by: 'slow', v: Math.round(v), left: Math.round(k.hp) }); return; }
+  hurtShip(ramCost(4), 'ram:boss'); game.jolt = Math.max(game.jolt || 0, 0.1); if (hard < S.half) { sfx('slDull'); foeSay(tr('say.sleeper'), '#ffd6a0'); logEvent({ k: 'knothit', i: k.i, by: 'slow', v: Math.round(v), left: Math.round(k.hp) }); return; }
   slKnotHit(e, k, S.hp / 2, 'ram', v);
 }
 function slBreath(u) { // how far it is swollen, 0 to 1, along one breath

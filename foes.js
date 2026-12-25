@@ -132,7 +132,7 @@ FOES.harker = { no: 7, col: '#f2d9a4', rgb: '255,206,140', dot: 5, arrow: false,
     if (alive && d < e.r + SHIP_R) {
       const impact = -((ship.vx - e.vx) * dx + (ship.vy - e.vy) * dy) / d;
       if (e.shut <= 0 && impact + ramEase() >= HARK.ram) { ramPay(); killEnemy(e, 'ram'); ship.vx *= 0.95; ship.vy *= 0.95; return; }
-      if (impact > 40) { hurtShip(Math.max(0.5, P.shieldCost * impact / 100)); logEvent({ k: 'hbounce', impact: Math.round(impact), shut: e.shut > 0 ? 1 : 0 });
+      if (impact > 40) { hurtShip(Math.max(0.5, P.shieldCost * impact / 100), 'bounce:machine'); logEvent({ k: 'hbounce', impact: Math.round(impact), shut: e.shut > 0 ? 1 : 0 });
         if (e.shut > 0) { e.said = 0; harkClank(e, clamp(impact / 500, 0.5, 1)); } else { e.block = 0.2; harkSay(e, tr('say.faster'), '#ffc98a'); sfx('clang', null, null, { f: 150, v: clamp(impact / 500, 0.3, 1) }); } }
       foeBounce(e, dx, dy, d, e.r + SHIP_R, P.bounce);
     }
@@ -273,7 +273,7 @@ FOES.pike = { no: 8, col: '#ff8a4a', rgb: '255,130,70', dot: 3, arrow: true, boo
       e.vx -= sx / sd * 300 * dt * 8; e.vy -= sy / sd * 300 * dt * 8; // a gentle touch only pushes it off
     }
   },
-  onDie(e) { if (e.state === 'stuck') { foeOre(e.x, e.y, -e.ux * 120, -e.uy * 120, PIKE.ore, 2, '#ff9a6a', 200); ship.shield = Math.min(shieldMax(), ship.shield + PIKE.gives); game.barFlash = 'shield'; game.barFlashT = 0.5; e.said = 0; harkSay(e, tr('say.caught', { n: PIKE.gives }), '#9dffc4', 1, 30); thump(e.x, e.y, 0.2, '190,255,214', 0.1); sfx('pikeCaught', e.x, e.y); logEvent({ k: 'pcaught' }); } },
+  onDie(e) { if (e.state === 'stuck') { foeOre(e.x, e.y, -e.ux * 120, -e.uy * 120, PIKE.ore, 2, '#ff9a6a', 200); feedShield(PIKE.gives, 'pike'); game.barFlash = 'shield'; game.barFlashT = 0.5; e.said = 0; harkSay(e, tr('say.caught', { n: PIKE.gives }), '#9dffc4', 1, 30); thump(e.x, e.y, 0.2, '190,255,214', 0.1); sfx('pikeCaught', e.x, e.y); logEvent({ k: 'pcaught' }); } },
   hurt(e, dmg, by) { if (e.state === 'stuck') { killEnemy(e, by); return true; } }, // caught: whatever hits it
   blocked: e => e.state === 'dash', // too fast for the laser to bite
   see(e, d) {
@@ -436,7 +436,7 @@ function knockShip(e, dx, dy, d, alive) { // the ship runs into it. True if it w
   if (e.cool > 0 || vn < 0.12 * sp || sp < (e.kind === 'drum' ? 150 : BOLLARD.ram)) return false;
   const k = knockLine(e.kind, e.x, e.y, dx, dy, d, ship.vx, ship.vy), gap = e.r + SHIP_R + 3 - d;
   e.vx = k.ux * k.sp; e.vy = k.uy * k.sp; e.cool = 0.25; e.x = mod(e.x - dx / d * gap, WORLD_W); e.y = mod(e.y - dy / d * gap, WORLD_H);
-  hurtShip(KNOCK.cost); ship.vx *= KNOCK.keep; ship.vy *= KNOCK.keep; game.jolt = Math.max(game.jolt || 0, 0.12);
+  hurtShip(KNOCK.cost, 'knock'); ship.vx *= KNOCK.keep; ship.vy *= KNOCK.keep; game.jolt = Math.max(game.jolt || 0, 0.12);
   burst(mod(e.x + dx / d * e.r, WORLD_W), mod(e.y + dy / d * e.r, WORLD_H), 12, 420, '#ffe9b0', 0.35); thump(e.x, e.y, 0.1, '255,240,200', 0.05);
   sfx('drumHit', e.x, e.y, { v: clamp(k.sp / 900, 0.35, 1) }); logEvent({ k: 'knock', kind: e.kind, speed: Math.round(sp), out: Math.round(k.sp), aim: k.vault ? 1 : 0 });
   return true;
@@ -485,7 +485,7 @@ FOES.drum = { no: 10, col: '#ffdc3c', rgb: '255,216,70', dot: 4, arrow: false, b
     if (sd >= e.r + SHIP_R || knockShip(e, sx, sy, sd)) return;
     const ux = sx / sd, uy = sy / sd, gap = e.r + SHIP_R - sd, vn = (ship.vx - e.vx) * ux + (ship.vy - e.vy) * uy; // a push, or it rolls into the ship: it gives way, the ship does not
     e.x = mod(e.x - ux * gap, WORLD_W); e.y = mod(e.y - uy * gap, WORLD_H);
-    if (vn < 0) { e.vx += 1.3 * vn * ux; e.vy += 1.3 * vn * uy; if (-vn > 200 && !(e.cool > 0)) { e.cool = 0.4; hurtShip(KNOCK.cost); sfx('drumHit', e.x, e.y, { v: 0.5 }); } }
+    if (vn < 0) { e.vx += 1.3 * vn * ux; e.vy += 1.3 * vn * uy; if (-vn > 200 && !(e.cool > 0)) { e.cool = 0.4; hurtShip(KNOCK.cost, 'knock'); sfx('drumHit', e.x, e.y, { v: 0.5 }); } }
   },
   hurt(e, dmg, by) {
     if (by === 'blast' && BLOW.tag === 'out') { const bx = wrapDelta(e.x - BLOW.x, WORLD_W), by1 = wrapDelta(e.y - BLOW.y, WORLD_H), l = Math.hypot(bx, by1) || 1; e.vx = bx / l * DRUM.blast; e.vy = by1 / l * DRUM.blast; sfx('drumHit', e.x, e.y, { v: 0.8 }); logEvent({ k: 'thrown', by }); }
@@ -527,7 +527,7 @@ FOES.vault = { no: 11, col: '#ffdc3c', rgb: '255,214,110', dot: 7, arrow: false,
     for (const r of rocks) if (foeDist(e, r) < e.r + r.hitR) apart(e, r, r.hitR, r.lode ? 1 : 0.03); // it stands, the rocks go round
     if (!alive || d >= e.r + SHIP_R) return;
     const v = foeBounce(e, dx, dy, d, e.r + SHIP_R, P.bounceLarge);
-    if (v > 40) { hurtShip(clamp(P.shieldCost * v / 100, 0.5, 25)); e.block = 0.2; harkSay(e, tr('say.drums'), '#ff9f8a', 1.2, 60); sfx('vaultKnock', e.x, e.y); logEvent({ k: 'vbounce', impact: Math.round(v) }); }
+    if (v > 40) { hurtShip(clamp(P.shieldCost * v / 100, 0.5, 25), 'bounce:machine'); e.block = 0.2; harkSay(e, tr('say.drums'), '#ff9f8a', 1.2, 60); sfx('vaultKnock', e.x, e.y); logEvent({ k: 'vbounce', impact: Math.round(v) }); }
   },
   hurt: (e, dmg, by) => by === 'sledge' && vaultBash(e), blocked: () => true, pellet: () => true,
   onDie(e) { // a fifth of the quota comes out
@@ -602,7 +602,7 @@ FOES.bollard = { no: 12, col: '#9fd0ff', rgb: '150,205,255', dot: 6, arrow: fals
     if (!alive || d >= e.r + SHIP_R) return;
     if (knockShip(e, dx, dy, d)) { e.slide = 1; e.down = 0; sfx('domeFall', e.x, e.y); return; }
     const v = foeBounce(e, dx, dy, d, e.r + SHIP_R, P.bounce);
-    if (v > 40 && !(e.cool > 0)) { harkSay(e, tr('say.faster'), '#ffc98a', 1, 50); hurtShip(Math.max(0.5, P.shieldCost * v / 100)); sfx('clang', null, null, { f: 140, v: clamp(v / 500, 0.3, 1) }); }
+    if (v > 40 && !(e.cool > 0)) { harkSay(e, tr('say.faster'), '#ffc98a', 1, 50); hurtShip(Math.max(0.5, P.shieldCost * v / 100), 'bounce:machine'); sfx('clang', null, null, { f: 140, v: clamp(v / 500, 0.3, 1) }); }
   },
   hurt(e, dmg, by) {
     if (by === 'burst' && domeUp(e)) return false;
@@ -737,9 +737,9 @@ FOES.cairn = { no: 13, col: '#ffa04a', rgb: '255,150,70', dot: 8, arrow: true, b
     const sx = wrapDelta(ship.x - e.x, WORLD_W), sy = wrapDelta(ship.y - e.y, WORLD_H), sd = Math.hypot(sx, sy) || 1e-6; if (sd >= e.r + SHIP_R) return;
     const impact = -((ship.vx - e.vx) * sx + (ship.vy - e.vy) * sy) / sd;
     const chase = -((ship.vx - e.vx * 0.5) * sx + (ship.vy - e.vy * 0.5) * sy) / sd; // running away from the blow only half helps it: a ship at speed can catch it from behind
-    if (Math.max(impact, chase) + ramEase() >= CAIRN.ram && !e.immune) { hurtShip(ramCost()); game.jolt = Math.max(game.jolt || 0, 0.15); if (!cairnCrack(e, 'ram')) { ship.vx *= 0.8; ship.vy *= 0.8; } return; }
+    if (Math.max(impact, chase) + ramEase() >= CAIRN.ram && !e.immune) { hurtShip(ramCost(), 'ram:boss'); game.jolt = Math.max(game.jolt || 0, 0.15); if (!cairnCrack(e, 'ram')) { ship.vx *= 0.8; ship.vy *= 0.8; } return; }
     if (e.immune && e.phase === 'open' && e.t > 2.2) return; // the ship that just broke it passes through
-    if (impact > 40 && !(e.block > 0)) { hurtShip(Math.max(0.5, P.shieldCost * impact / 100)); e.block = 0.2; sfx('clang', null, null, { f: 100, v: clamp(impact / 600, 0.3, 1) }); sfx('thud', null, null, { impact }); logEvent({ k: 'cbounce', impact: Math.round(impact) }); }
+    if (impact > 40 && !(e.block > 0)) { hurtShip(Math.max(0.5, P.shieldCost * impact / 100), 'bounce:machine'); e.block = 0.2; sfx('clang', null, null, { f: 100, v: clamp(impact / 600, 0.3, 1) }); sfx('thud', null, null, { impact }); logEvent({ k: 'cbounce', impact: Math.round(impact) }); }
     foeBounce(e, sx, sy, sd, e.r + SHIP_R, P.bounceLarge);
   },
   hurt(e, dmg, by) {
@@ -891,10 +891,10 @@ FOES.scrambler = { no: 14, col: '#3ff0dc', rgb: '80,240,220', dot: 7, arrow: tru
     const own = e.state === 'dash' ? 0 : 1, toward = -((ship.vx - e.vx * own) * sx + (ship.vy - e.vy * own) * sy) / sd;
     const hard = toward + ramEase();
     if (hard >= SCRAM.ram && !(e.ramT > 0)) { // a good ram takes a fifth to a third of the hull, throws both back, and there is no beam this time
-      const dmg = might() * Math.min(SCRAM.ramMost, SCRAM.ramHit + 0.84 * (hard - SCRAM.ram)), off = e.ward > 0 && !scramOwn(e, 'ram'), cut = e.state === 'aim' || e.state === 'burn'; hurtShip(ramCost()); e.ramT = 0.5; logEvent({ k: 'scramram', dmg: off ? 0 : Math.round(dmg), cut: cut ? 1 : 0, ward: off ? 1 : undefined }); // under the shield it does no damage, but it still throws both back and stops the beam
+      const dmg = might() * Math.min(SCRAM.ramMost, SCRAM.ramHit + 0.84 * (hard - SCRAM.ram)), off = e.ward > 0 && !scramOwn(e, 'ram'), cut = e.state === 'aim' || e.state === 'burn'; hurtShip(ramCost(), 'ram:boss'); e.ramT = 0.5; logEvent({ k: 'scramram', dmg: off ? 0 : Math.round(dmg), cut: cut ? 1 : 0, ward: off ? 1 : undefined }); // under the shield it does no damage, but it still throws both back and stops the beam
       if (scramHurt(e, dmg, 'ram')) { ship.vx *= 0.95; ship.vy *= 0.95; return; } e.ward = Math.min(e.ward || 0, SCRAM.ward); // the end of a charge: now it is shut
       foeBounce(e, sx, sy, sd, e.r + SHIP_R + 4, P.bounce); e.vx = -sx / sd * 520; e.vy = -sy / sd * 520; e.state = 'cool'; e.t = 0.9; e.hops = 0; e.grip = null; game.shake = Math.max(game.shake || 0, 0.25); burst(mod(ship.x - sx / sd * 20, WORLD_W), mod(ship.y - sy / sd * 20, WORLD_H), 22, 520, '#d8fffa', 0.5); sfx('scramRam', e.x, e.y); return; }
-    if (e.state === 'dash') return; const v = foeBounce(e, sx, sy, sd, e.r + SHIP_R + 4, P.bounce); if (v > 60) { hurtShip(Math.max(0.5, P.shieldCost * v / 100)); sfx('clang', null, null, { f: 190, v: 0.4 }); }
+    if (e.state === 'dash') return; const v = foeBounce(e, sx, sy, sd, e.r + SHIP_R + 4, P.bounce); if (v > 60) { hurtShip(Math.max(0.5, P.shieldCost * v / 100), 'bounce:machine'); sfx('clang', null, null, { f: 190, v: 0.4 }); }
     if ((e.state === 'rest' || e.state === 'cool') && !(e.ramT > 0)) scramHop(e, -sx / sd * 340, -sy / sd * 340); // touched: it is gone
   },
   hurt: (e, dmg, by) => scramHurt(e, dmg, by),

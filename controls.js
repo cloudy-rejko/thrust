@@ -32,7 +32,7 @@ const ISCODE = /^(Mouse[0-4]|Wheel(Up|Down)|[A-Z][A-Za-z]*\d{0,2})$/;
 const CTL = {
   on: false, now: null, map: {}, down: new Set(), spent: new Set(), // map: code -> action. down: codes held for an action. spent: keys that have just served a menu, and do nothing more until they are let go
   mouse: { x: 0, y: 0, seen: false, holds: false, keyed: false, far: 0, at: 0, frozen: null, mask: 0, over: true, moved: false, wheel: 0, wheelAt: 0, wheelUp: -999, stick: 0 }, // holds: the mouse has the heading. keyed: a turn key took it, and only a movement brings it back. frozen: the heading it had when it left the window
-  open: false, catching: null, eaten: false, grab: false, since: 0, past: [], layout: null, told: -1, rev: 0, news: null, hadLock: false, freed: -9999, // freed: when the browser last took the lock away
+  open: false, catching: null, eaten: false, grab: false, since: 0, past: [], layout: null, told: -1, rev: 0, news: null, hadLock: false, back: false, freed: -9999, // freed: when the browser last took the lock away
 
   start() { // called once by index.html
     this.on = DEVICE === 'desktop' && !SHOW; this.now = this.set('mouse'); if (!this.on) this.now = this.set('keys'); else this.load(); this.index();
@@ -136,7 +136,7 @@ const CTL = {
   wake(c, a) { if (autoPaused) { setPaused(false); if (!a || !ACTIONS[a].key) return; } this.shoot(c); }, // the click that wakes the game spends no Blast and no Lance
   always(a, main) { if ((a !== 'pause' && a !== 'mute') || (main && this.menu())) return false; this.go(a); return true; }, // pause and sound work everywhere, but the left button first of all serves the menus
   chord(e) { // a second button while one is down: the browser reports it as a movement, and so does the release of either
-    const c = 'Mouse' + e.button, a = this.map[c]; if (this.always(a, e.button === 0) || (paused && !autoPaused) || (e.button === 0 && !autoPaused && PEEK.press(e))) return; // PEEK: the sign of a card on a last screen
+    const c = 'Mouse' + e.button, a = this.map[c]; if (this.always(a, e.button === 0) || (paused && !autoPaused) || (e.button === 0 && !autoPaused && (PEEK.press(e) || REC.touch(e, true)))) return; // PEEK: the sign of a card on a last screen. REC: the button there that exports the recording
     if (!this.menu() && !BOT.on) { if (a) this.wake(c, a); else if (!this.now.aim && !stick) { stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY }; this.mouse.stick = BUTTON[e.button]; } return; }
     if (e.button !== 0) return; if (autoPaused) setPaused(false); if (BOT.on) setBot('off'); if (game.title) startRun(); else if (game.state === 'dead') { if (game.timer <= 0) retryWave(); } else if (game.state === 'won') continueRun(); else if (game.pick) { this.hover(); const i = pickAt(this.mouse.x, this.mouse.y); if (i >= 0) choosePick(i); }
   },
@@ -152,9 +152,10 @@ const CTL = {
   place(e) { const M = this.mouse; if (this.locked()) { M.x = clamp(M.x + (e.movementX || 0), 0, W); M.y = clamp(M.y + (e.movementY || 0), 0, H); } else { M.x = e.clientX; M.y = e.clientY; } M.seen = true; }, // locked: the browser only says how far the mouse went, and the cursor is ours to move
   at(e) { return e.pointerType === 'mouse' && this.locked() ? [this.mouse.x, this.mouse.y] : [e.clientX, e.clientY]; }, // where a click is, for index.html
   // ---------- the lock: while the mouse aims and the game is not paused, the cursor cannot leave the game ----------
+  // Not on the card screen: there the cursor is the system's own and free, as the owner asked. The lock comes back by itself when the next wave begins.
   // The browser gives the lock only on a click or a key, and takes it away on Escape, which it keeps to itself: losing the lock is therefore the pause.
   locked() { return document.pointerLockElement === canvas; },
-  wantLock() { return this.on && this.now.aim && this.now.lock !== false && !touchUI && !paused && !game.title && !BOT.on && !SHOW && this.mouse.seen && document.hasFocus(); },
+  wantLock() { return this.on && this.now.aim && this.now.lock !== false && !touchUI && !paused && !game.title && game.state !== 'pick' && !BOT.on && !SHOW && this.mouse.seen && document.hasFocus(); },
   relock() { if (!this.wantLock() || this.locked() || !canvas.requestPointerLock) return; try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }, // refused without a click or a key: the next one asks again
   lockChange() { const has = this.locked(); if (!has && this.hadLock && this.wantLock()) { this.freed = performance.now(); setPaused(true); } this.hadLock = has; },
   hover() { const pk = game.pick, i = pk ? pickAt(this.mouse.x, this.mouse.y) : -1; if (i >= 0 && pk.chosen < 0 && pk.t >= 0.7) { pk.sel = i; pk.armed = true; } },
@@ -175,8 +176,9 @@ const CTL = {
     const to = this.heading(), max = rad(P.touchTurn * MOUSE_TURN) * dt; if (to !== null) ship.a += clamp(wrapAngle(to - ship.a), -max, max); const [x, y] = this.offset(); return [Math.round(x), Math.round(y)];
   },
   frame() { // after every drawing: the cursor of the system, or our mark in its place
-    if (!this.on) return; const M = this.mouse, fly = this.flying(), look = fly ? 'none' : this.now.aim && !touchUI && !paused && game.state === 'pick' && pickAt(M.x, M.y) >= 0 ? 'pointer' : ''; if (this.look !== look) canvas.style.cursor = this.look = look;
-    if (this.locked() && !this.wantLock()) { try { document.exitPointerLock(); } catch (e) {} }
+    if (!this.on) return; const M = this.mouse, fly = this.flying(), look = fly ? 'none' : this.now.aim && !touchUI && !paused && game.state === 'pick' && pickAt(M.x, M.y) >= 0 ? 'pointer' : REC.hot() ? 'pointer' : ''; if (this.look !== look) canvas.style.cursor = this.look = look;
+    if (this.locked() && !this.wantLock()) { this.back = game.state === 'pick'; try { document.exitPointerLock(); } catch (e) {} }
+    else if (this.back && game.state !== 'pick') { this.back = false; this.relock(); } // after the cards: a lock that we gave up ourselves may be asked for again without a click
     if (this.menu()) M.holds = false; if (!fly && this.locked() && !paused && M.seen) { const o = { holds: true, there: true, hot: false, a: -Math.PI / 2 }; if (!skin('sight', M.x, M.y, o)) this.mark(M.x, M.y, o); return; } // on the card screen and the end screens the mark is the cursor
     if (!fly || !M.seen || !M.over || M.x < 0 || M.y < 0 || M.x > W || M.y > H) return;
     const to = this.heading(), o = { holds: M.holds, there: to === null || Math.abs(wrapAngle(to - ship.a)) < 0.05, hot: beam.on, a: to === null ? ship.a : to }; if (!skin('sight', M.x, M.y, o)) this.mark(M.x, M.y, o);

@@ -68,7 +68,7 @@ const CARD = {
   cells: between(0.7, 1.12),           // seconds off the recharge pause. This and the next two were cards of two ranks once: one now gives what both did, at each rarity
   thick: s => 40 * s,                  // shield on top
   scoop: s => 1 + 0.6 * s,             // scoop reach, times this
-  weld: s => s > 0 ? Math.round(15 / s) : 0, // ore for one point of hull, or of shield once the hull is whole
+  weld: s => s > 0 ? Math.round(15 / s * weldAct()) : 0, // ore for one point of hull, or of shield once the hull is whole. Dearer in acts 3 and 4: WELD_ACT
   cold: s => 1 + s,                    // the first moment of a burn, times this
   skim: s => 60 * s,                   // how near a pass has to be
   bow: s => 60 * s,                    // damage of a thrown half
@@ -85,6 +85,9 @@ const CARD = {
   plough: between(700, 450),           // speed from which small rocks burst
   broad: s => 1 + 0.5 * s,             // scoop reach while sliding, times this
 };
+// Ore Weld late in a run: a ship brings in three times as much ore a second in wave 38 as in wave 9, and at one price all the way the card alone carried it (design/reviews/difficulty.md). On the card screen the
+// price is that of the wave to come, the one the card will be used in.
+const WELD_ACT = [1, 1, lever('weld3', 1.1, 1), lever('weld4', 1.25, 1)], weldAct = () => WELD_ACT[actIdx(game.wave + (game.state === 'pick' ? 1 : 0))];
 const cv = id => CARD[id](up(id), ranksOf(id));
 const capTime = () => [6.5, 7.5, 8.5, 9.5][up('cap') ? best(ranksOf('cap')) : 0]; // Capacitor: seconds of firing in a full bank
 const bankTime = () => BANK.wait + 100 / (P.bankFill + 5 * P.bankSpeed); // and seconds to fill it again, at 500 u/s

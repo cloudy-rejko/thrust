@@ -204,6 +204,14 @@ Then open http://localhost:8000/ in a browser. Opening `index.html` straight fro
 
 Add `?start=22` to the address to begin at wave 22 with the cards a pilot might have by then. Such a run keeps no scores.
 
+## For testers: hand over a recording
+
+On the public page the game keeps a recording of your flight in the memory of the page. If you do nothing, it is gone when you reload or close the page. The page never sends it anywhere.
+
+If something went wrong, or you want to show how a run went, choose **Export the recording** before you leave the page: it is in the pause menu, and on the screen after a won or a lost run. On a tablet or a phone the share sheet opens where the browser allows it, so you can mail or save the file right away; otherwise, and on a PC, it lands in your downloads. Then send the file to whoever asked you to test.
+
+The file holds your controls, what happened in the game, when you played, and the kind of device with its screen size and browser. No name and no account.
+
 ## How it was made
 
 Thrust is a personal project, designed and built with Claude. Ideas went through rounds of design and critique before they were built, and recordings of real playtests decided what to change afterwards: what could not be read on screen, what nobody used, what was too strong. A bot that flies the ship measures wave lengths and balance in between.

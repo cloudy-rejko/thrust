@@ -33,7 +33,7 @@ function offWall(e, N, reach, amount) { // the ship is thrown off a wall. N: fro
   return -vn;
 }
 function wallHurts(e, v, most, kind) { // the price of hitting something that does not give
-  if (v <= 40) return; hurtShip(clamp(P.shieldCost * v / 100, 0.5, most)); limpetScrape(); if (e.block !== undefined) e.block = 0.15;
+  if (v <= 40) return; hurtShip(clamp(P.shieldCost * v / 100, 0.5, most), 'bounce:machine'); limpetScrape(); if (e.block !== undefined) e.block = 0.15;
   sfx('thud', null, null, { impact: v }); game.jolt = Math.max(game.jolt || 0, clamp(v / 2500, 0, 0.25)); logEvent({ k: 'wall', on: kind, impact: Math.round(v) });
 }
 function offRock(e, P, r, reach) { // a loose thing is pushed out of an outline
@@ -74,7 +74,7 @@ FOES.stiller = { no: 15, col: '#d5dbe6', rgb: '205,215,232', dot: 5, arrow: fals
     if (!alive || d >= e.r + SHIP_R) return;
     const v = -((ship.vx - e.vx) * dx + (ship.vy - e.vy) * dy) / d;
     if (v + ramEase() >= STILL.ram) { ramPay(); killEnemy(e, 'ram'); ship.vx *= 0.95; ship.vy *= 0.95; return; }
-    if (v > 40) { hurtShip(Math.max(0.5, P.shieldCost * v / 100)); e.block = 0.2; sfx('clang', null, null, { f: 120, v: clamp(v / 450, 0.3, 1) }); harkSay(e, tr('say.faster'), '#ffc98a'); logEvent({ k: 'stillbounce', impact: Math.round(v) }); }
+    if (v > 40) { hurtShip(Math.max(0.5, P.shieldCost * v / 100), 'bounce:machine'); e.block = 0.2; sfx('clang', null, null, { f: 120, v: clamp(v / 450, 0.3, 1) }); harkSay(e, tr('say.faster'), '#ffc98a'); logEvent({ k: 'stillbounce', impact: Math.round(v) }); }
     foeBounce(e, dx, dy, d, e.r + SHIP_R, P.bounce);
   },
   hurt(e, dmg, by) { if (by === 'gun' && !e.soft) { e.soft = true; const q = damageEnemy(e, dmg * STILL.gun, by); e.soft = false; return q; } }, // its field dulls the laser too
@@ -149,7 +149,7 @@ FOES.limpet = { no: 16, col: '#ff8f78', rgb: '255,140,112', dot: 3, arrow: true,
     if (e.state === 'stuck') {
       if (!alive) { e.state = 'fly'; return; }
       const a = ship.a + e.at; e.x = mod(ship.x + Math.cos(a) * 25, WORLD_W); e.y = mod(ship.y + Math.sin(a) * 25, WORLD_H); e.vx = ship.vx; e.vy = ship.vy; e.a = a + Math.PI;
-      ship.shield = Math.max(0, ship.shield - LIMP.drain * dt); ship.regenWait = Math.max(ship.regenWait, 0.4); // it drinks the shield, never the hull
+      ledAdd('lost', 'limpet', Math.min(ship.shield, LIMP.drain * dt)); ship.shield = Math.max(0, ship.shield - LIMP.drain * dt); ship.regenWait = Math.max(ship.regenWait, 0.4); // it drinks the shield, never the hull
       if (e === enemies.find(o => o.kind === 'limpet' && o.state === 'stuck')) { // the first one keeps the clock for all
         if (shipSpeed >= LIMP.tear || ship.sledge > 0) { limpetT -= dt; if (limpetT <= 0) { limpetT = LIMP.each; limpetOff(e, 'speed'); if (!limpetsOn()) foeSay(tr('say.loose'), '#9dffc4'); } } else limpetT = Math.min(LIMP.each, limpetT + dt); }
       return;
@@ -403,11 +403,11 @@ FOES.dredger = { no: 18, col: '#ff9f5a', rgb: '255,160,90', dot: 0, arrow: true,
     if (n && lx > 288 && lx < 372 && Math.abs(ly) < 58) { if (!(e.hit > 0)) { e.hit = 0.8; const hd = foeHits(DREDGE.hit, '#ff9f5a'); ship.vx = e.vx + C * 620 + S * ly * 4; ship.vy = e.vy + S * 620 - C * ly * 4; limpetScrape(); sledgeStop(); sfx('dredgeEat', null, null, { s: 3 }); logEvent({ k: 'mouth', hull: +hd.toFixed(1), shield: Math.round(ship.shield) }); } return; }
     for (let i = 0; i < 4; i++) { if (!(e.pods[i].hp > 0)) continue; const P0 = DREDGE.pods[i], ox = lx - P0[0], oy = ly - P0[1], od = Math.hypot(ox, oy) || 1; if (od >= DREDGE.podR + SHIP_R) continue;
       const nx = (ox * C - oy * S) / od, ny = (ox * S + oy * C) / od, v = -((ship.vx - e.vx) * nx + (ship.vy - e.vy) * ny);
-      if (v + ramEase() >= DREDGE.ram) { hurtShip(ramCost()); game.jolt = Math.max(game.jolt || 0, 0.2); logEvent({ k: 'podram', v: Math.round(v) }); if (podHurt(e, i, DREDGE.podRam * might(), 'ram')) { ship.vx *= 0.8; ship.vy *= 0.8; return; } sfx('podHit'); }
-      else if (v > 40) { rollEnd('bounce'); hurtShip(Math.max(0.5, P.shieldCost * v / 100)); sfx('clang', null, null, { f: 95, v: clamp(v / 500, 0.3, 1) }); }
+      if (v + ramEase() >= DREDGE.ram) { hurtShip(ramCost(), 'ram:boss'); game.jolt = Math.max(game.jolt || 0, 0.2); logEvent({ k: 'podram', v: Math.round(v) }); if (podHurt(e, i, DREDGE.podRam * might(), 'ram')) { ship.vx *= 0.8; ship.vy *= 0.8; return; } sfx('podHit'); }
+      else if (v > 40) { rollEnd('bounce'); hurtShip(Math.max(0.5, P.shieldCost * v / 100), 'bounce:machine'); sfx('clang', null, null, { f: 95, v: clamp(v / 500, 0.3, 1) }); }
       const gap = DREDGE.podR + SHIP_R - od; ship.x += nx * gap; ship.y += ny * gap; if (v > 0) { const k = (1 + P.bounce / 100) * v; ship.vx += k * nx; ship.vy += k * ny; } sledgeStop(); return; }
     if (e.open > 0.6) for (let i = 0; i < 6; i++) { if (!(e.cells[i].hp > 0)) continue; const q = cellAt(e, i), ox = lx - q[0], oy = ly - q[1], od = Math.hypot(ox, oy) || 1; if (od >= DREDGE.cellR + SHIP_R) continue;
-      const v = Math.hypot(ship.vx - e.vx, ship.vy - e.vy); if (v + ramEase() >= DREDGE.cellRam && !shotDone(e, 'ram')) { hurtShip(ramCost()); game.jolt = Math.max(game.jolt || 0, 0.12); cellHurt(e, i, 1e4, 'ram'); return; } // straight through it, whatever the angle
+      const v = Math.hypot(ship.vx - e.vx, ship.vy - e.vy); if (v + ramEase() >= DREDGE.cellRam && !shotDone(e, 'ram')) { hurtShip(ramCost(), 'ram:boss'); game.jolt = Math.max(game.jolt || 0, 0.12); cellHurt(e, i, 1e4, 'ram'); return; } // straight through it, whatever the angle
       const nx = (ox * C - oy * S) / od, ny = (ox * S + oy * C) / od, vn = (ship.vx - e.vx) * nx + (ship.vy - e.vy) * ny, gap = DREDGE.cellR + SHIP_R - od; ship.x += nx * gap; ship.y += ny * gap; if (vn < 0) { ship.vx -= 1.3 * vn * nx; ship.vy -= 1.3 * vn * ny; if (vn < -40) { rollEnd('bounce'); hurtShip(2); sfx('clang', null, null, { f: 210, v: 0.4 }); } } return; }
     const N = hullNear(e, lx, ly); if (N.d >= SHIP_R) return;
     const v = offWall(e, N, SHIP_R, P.bounce); if (ship.sledge > 0) sledgeStop(); wallHurts(e, v, 30, 'dredger');
@@ -541,9 +541,9 @@ FOES.outrider = { no: 19, col: '#ff5a48', rgb: '255,96,76', dot: 6, arrow: true,
     e.touch = 0.45; const nx = dx / d, ny = dy / d, mine = -(ship.vx * nx + ship.vy * ny), its = e.vx * nx + e.vy * ny, k = mine - its + ramEase(), close = mine + its, gap = e.r + SHIP_R - d; // the faster nose wins
     ship.x += nx * gap * 0.5; ship.y += ny * gap * 0.5; e.x = mod(e.x - nx * gap * 0.5, WORLD_W); e.y = mod(e.y - ny * gap * 0.5, WORLD_H); if (close <= 0) return;
     e.stats.hits++; const won = k >= RIDER.win ? 1 : k <= -RIDER.win ? -1 : 0; if (won <= 0) rollEnd('bounce'); logEvent({ k: 'joust', won, mine: Math.round(mine), its: Math.round(its) }); game.shake = Math.max(game.shake || 0, 0.18); if (ship.sledge > 0) sledgeStop();
-    if (won > 0) { hurtShip(ramCost()); ship.vx *= 0.85; ship.vy *= 0.85; e.vx = -nx * (420 + mine * 0.75); e.vy = -ny * (420 + mine * 0.75); if (plateOff(e, 1, 'ram')) return; riderSpin(e, RIDER.spin); }
+    if (won > 0) { hurtShip(ramCost(), 'ram:boss'); ship.vx *= 0.85; ship.vy *= 0.85; e.vx = -nx * (420 + mine * 0.75); e.vy = -ny * (420 + mine * 0.75); if (plateOff(e, 1, 'ram')) return; riderSpin(e, RIDER.spin); }
     else if (won < 0) { e.stats.wins++; const hd = foeHits(RIDER.cost, '#ff7a5a'); ship.vx += nx * its * 0.8; ship.vy += ny * its * 0.8; e.vx *= 0.5; e.vy *= 0.5; e.state = 'wide'; e.t = rnd(1.6, 2.3); sfx('joustLost'); logEvent({ k: 'riderhit', hull: +hd.toFixed(1), shield: Math.round(ship.shield) }); }
-    else { e.stats.draws++; const v = close * 0.6; ship.vx += nx * v; ship.vy += ny * v; e.vx -= nx * v; e.vy -= ny * v; hurtShip(4); e.state = 'wide'; e.t = rnd(0.7, 1.1); sfx('clang', null, null, { f: 120, v: 0.9 }); }
+    else { e.stats.draws++; const v = close * 0.6; ship.vx += nx * v; ship.vy += ny * v; e.vx -= nx * v; e.vy -= ny * v; hurtShip(4, 'bounce:machine'); e.state = 'wide'; e.t = rnd(0.7, 1.1); sfx('clang', null, null, { f: 120, v: 0.9 }); }
   },
   hurt(e, dmg, by) { // the same things that work on anyone
     e.hitFlash = 0.1; if (e.grace > 0 && by !== 'blast') return false;

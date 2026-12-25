@@ -15,6 +15,8 @@
 //   rounds, again rounds: 2: when the boss is beaten another one comes. again(n) brings the one of round n, and setup() calls it with roundNow()
 //   setup(w)      its own enemies. step(dt, alive), done(), end(), tension(x) (the music, 0 to 1)
 //   under / over  drawn below the rocks and above the enemies. map: drawn on the minimap
+//   lookouts      so many Sentries more, beside the rocks with the most ore round them and out of range of where the ship appears (acts 3 and 4)
+//   forgives      true: the rule of acts 3 and 4 about hull damage (OWN_SHARE in index.html) does not hold in this wave, a second after a scratch is free as in acts 1 and 2
 // game.w is an empty object at the start of every wave, for whatever the type needs to remember.
 'use strict';
 
@@ -79,7 +81,7 @@ const NEW_WAVES = {
   leaders: { base: 'swarm', rocks: 0.45, hounds: true, leaders: true, swarm: 1.15, mix: { sentries: 0, burrs: 0, mags: 0 } },
   swarmstream: { base: 'swarm', rocks: 0.5, hounds: true, stream: true, snags: true, swarm: 0.8, mix: { sentries: 0, burrs: 0, mags: 0 },
     step(dt) { snagsStep(dt); } }, // see cues.js
-  powderthicket: { base: 'thicket', rocks: 1.3, rich: 0.4, quota: 1.15, volatile: 0.33, guest: 1 },
+  powderthicket: { base: 'thicket', rocks: 1.3, rich: 0.4, quota: 1.15, volatile: 0.33, guest: 1, lookouts: 2 },
 
   // ---------- later versions of two early waves ----------
   heist2: { base: 'heist', rocks: 1.1, rich: 0.9, quota: 0.95, mix: { mags: 6 }, magGap: 4 },
@@ -105,7 +107,7 @@ const NEW_WAVES = {
       const d = Math.abs(wrapDelta(ship.x - F.x, WORLD_W));
       if (d < 1000 && (F.hum -= dt) <= 0) { F.hum = 0.42; sfx('fireRoar', F.x, mod(ship.y, WORLD_H), { k: 1 - d / 1000 }); }
       if (alive && game.state === 'play' && F.cool <= 0 && d < FIRE.half + SHIP_R * 0.5 && !fireGap(F, ship.y, SHIP_R * 0.5)) { // it burns, but it never moves the ship
-        F.cool = 1; const hd = foeHits(FIRE.cost, '#ffa040'); sfx('fireBite'); logEvent({ k: 'scorch', hull: +hd.toFixed(1), shield: Math.round(ship.shield), speed: Math.round(Math.hypot(ship.vx, ship.vy)) });
+        F.cool = 1; LED.by = 'fire'; const hd = foeHits(FIRE.cost, '#ffa040'); sfx('fireBite'); logEvent({ k: 'scorch', hull: +hd.toFixed(1), shield: Math.round(ship.shield), speed: Math.round(Math.hypot(ship.vx, ship.vy)) });
       }
     },
     points: () => game.w.fire ? [{ x: game.w.fire.x, y: mod(ship.y, WORLD_H), col: '#ff8a30', z: 17 }] : [],
@@ -177,7 +179,7 @@ const NEW_WAVES = {
       if (d < SINK.reach && (K.hum = (K.hum || 0) - dt) <= 0) { K.hum = 0.6; sfx('sinkHum', K.x, K.y, { k: 1 - d / SINK.reach }); }
       if (d < SINK.r + SHIP_R && ship.hull > 0) {
         const v = foeBounce({ x: K.x, y: K.y, vx: 0, vy: 0 }, dx, dy, d, SINK.r + SHIP_R, P.bounceLarge);
-        if (v > 40) { const hd = foeHits(clamp(1.5 * P.shieldCost * v / 100, 8, 40), '#ffd9a0'); sfx('thud', null, null, { impact: Math.max(500, v) }); logEvent({ k: 'sinkhit', impact: Math.round(v), hull: +hd.toFixed(1), shield: Math.round(ship.shield) }); }
+        if (v > 40) { LED.by = 'sink'; const hd = foeHits(clamp(1.5 * P.shieldCost * v / 100, 8, 40), '#ffd9a0'); sfx('thud', null, null, { impact: Math.max(500, v) }); logEvent({ k: 'sinkhit', impact: Math.round(v), hull: +hd.toFixed(1), shield: Math.round(ship.shield) }); }
       }
     },
     points: () => game.w.sink ? [{ x: game.w.sink.x, y: game.w.sink.y, col: '#c8b8a0', z: 15 }] : [],
@@ -204,8 +206,8 @@ const NEW_WAVES = {
 // ---- crossings: two rules at once, and only pairs that were tried ----
 const crossed = (a, b) => Object.assign({}, NEW_WAVES[a], b, { mix: Object.assign({}, NEW_WAVES[a].mix, b.mix) });
 Object.assign(NEW_WAVES, {
-  firethicket: crossed('burnline', { base: 'thicket', rocks: 1.4, rich: 0.4, quota: 1.4, mix: { burrs: 3, packScale: 0.5 } }),
-  hushpowder: crossed('hush', { rocks: 0.6, quota: 0.8, volatile: 0.25, plain: true }),
+  firethicket: crossed('burnline', { base: 'thicket', rocks: 1.4, rich: 0.4, quota: 1.4, lookouts: 3, mix: { burrs: 3, packScale: 0.5 } }),
+  hushpowder: crossed('hush', { rocks: 0.6, quota: 0.8, volatile: lever('quiet', 0.15, 0.25), plain: true, forgives: true }), // one middle piece in seven is powder, it was one in four. forgives: it asks for the engine off among bursts, so the shield is down more than anywhere, and with the rule about the hull the bold pilot lost ten ships here in twenty flights
   cairnpowder: crossed('cairn', { volatile: 0.4 }),
   caromnest: crossed('carom', { base: 'nest', rocks: 0.65, quota: 1.05, mix: { sentries: 3, burrs: 1 } }),
   firekiln: crossed('burnline', { base: 'furnace', rocks: 0.8, quota: undefined, boss: true, ports: { broken: 16 }, mix: { sentries: 1, burrs: 1, packScale: 1 } }),
@@ -213,7 +215,7 @@ Object.assign(NEW_WAVES, {
 // ---- remixes: act 4 of the campaign. The one with the Reef is in late-new.js ----
 Object.assign(NEW_WAVES, {
   hushstill: crossed('hush', { still: true, quota: 0.55 }),
-  pikefire: crossed('burnline', { pikes: 2, quota: 1,
+  pikefire: crossed('burnline', { pikes: 2, quota: 1, lookouts: 3,
     step(dt, alive) { const F = game.w.fire; if (F) for (const e of enemies) if (e.kind === 'pike' && !e.led) { e.led = true; e.x = mod(ship.x + F.dir * 1300, WORLD_W); e.ahead = undefined; } // they come from the side the fire is heading for
       NEW_WAVES.burnline.step(dt, alive); } }),
   postnest: crossed('labpost', { posts: 5, guest: 1, quota: 1.1, mix: { sentries: 5, burrs: 2 },

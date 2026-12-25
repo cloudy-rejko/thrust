@@ -99,7 +99,7 @@ const underIn = m => foeDist(m, ship) < blastR();
 function undertow(m) { // Undertow: inside the Blast when it falls in, the ship rides it out
   if (!up('under') || game.state === 'dead' || !underIn(m)) return;
   ship.vx += Math.cos(ship.a) * UNDER.push; ship.vy += Math.sin(ship.a) * UNDER.push;
-  ship.shield = Math.min(shieldMax(), ship.shield + cv('under')); ship.shieldFlash = 0.4; game.barFlash = 'shield'; game.barFlashT = 0.6; ship.surge = 0.45;
+  feedShield(cv('under'), 'under'); ship.shieldFlash = 0.4; game.barFlash = 'shield'; game.barFlashT = 0.6; ship.surge = 0.45;
   foeSay(tr('say.gain', { n: Math.round(cv('under')) }), COL.shield); sfx('undertow'); logEvent({ k: 'undertow', speed: Math.round(Math.hypot(ship.vx, ship.vy)) });
 }
 function pressOre(x, y) { // Press: the loose ore inside becomes one ingot
@@ -155,8 +155,12 @@ const rollNeed = () => best(ranksOf('roll')) >= 3 ? ROLL.gold : ROLL.usual;
 const rollFree = () => up('roll') > 0 && GEAR.roll >= rollNeed();
 const rollShare = () => rollFree() ? ROLL.share[best(ranksOf('roll'))] : 1; // On a Roll: how much of its price the next ram costs
 function ramFree() { if (GEAR.pin > 0 && up('pinball')) { pinUsed(); return true; } if (!(GEAR.brake > 0)) return false; brakeUsed(); return true; } // the one free ram after a bounce with Pinball, or after an epic Handbrake, which is used up by asking
-const rollCost = cost => ramFree() ? 0 : cost * rollShare();
-function ramPay(cost) { if (ramFree()) ship.regenWait = shieldDelay(); else hurtShip((cost === undefined ? ramCost() : cost) * rollShare() * noseEase()); } // an ordinary machine has been rammed. A boss takes hurtShip(ramCost()) itself
+// What a ram costs after every card that makes it cheaper. price: without any card. ease: noseEase
+function rollCost(price, ease) {
+  if (ramFree()) { ledRam(price, [['freeram', 0]], 0); return 0; }
+  const list = [['ballast', 1 - chainEase()], ['spear+', ease], ['roll', rollShare()]], cost = price * list[0][1] * list[1][1] * list[2][1]; ledRam(price, list, cost); return cost;
+}
+function ramPay(cost) { const c = cost === undefined ? rollCost(6, noseEase()) : ramFree() ? 0 : cost * rollShare() * noseEase(); if (c > 0) hurtShip(c, 'ram:machine'); else ship.regenWait = shieldDelay(); } // an ordinary machine has been rammed. A boss takes hurtShip(ramCost()) itself
 function rollHit(on) { // a ram has just broken something that counts, and has been paid for or not
   if (!up('roll') || ship.sledge > 0) return; const was = rollFree();
   GEAR.roll++; GEAR.rollT = cv('roll');
@@ -789,7 +793,7 @@ function sledgeFoes() { // before the enemies take their own step: what the wall
     else if (F && F.sledge) { const q = F.sledge(e); hit = !!q; dies = q === 'die'; }
     if (!hit) continue;
     if (!dies) { sledgeStop(); return; }
-    hurtShip(6); killEnemy(e, 'sledge');
+    hurtShip(6, 'ram:machine'); killEnemy(e, 'sledge');
   }
 }
 function armsGlow(c) { // with the ship, along its own axis: what is fitted and ready shows on the hull

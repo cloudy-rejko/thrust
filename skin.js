@@ -6,7 +6,7 @@
 // Parts a skin may have, each called with ctx as the game left it and put back afterwards:
 //   hud(UW, UH, speed)  map(x, y, w, h)  glass(x, y, w, h)  arrow(o)  aim(col)  sight(x, y, o)  touch(buttons)  stick(o)  banner(alpha)  hint(id, alpha)
 //   (besides these: warm(), which makes the pictures that play will need and that are kept, and under(x), how far down from the top the skin's hud reaches at x, for K.edge)
-//   tip(c, d)  cue(c, x, y, o)  float(p, x, y, f)  mult(x, y)  title()  pick()  dead()  won()  peek(at, cards)  idle()  load(share)
+//   tip(c, d)  cue(c, x, y, o)  float(p, x, y, f)  mult(x, y)  title()  pick()  dead()  won()  peek(at, cards)  file()  idle()  load(share)
 // and besides: css (for the pause menu and the two page buttons), dress() after the menu is filled, on() when it is put on.
 'use strict';
 
@@ -182,7 +182,7 @@ const K = {
   banner() { // the message in the middle: t is how long it has been there. A wave comes in two pieces, its number and its name
     const s = K.state.ban || (K.state.ban = {}); if (s.msg !== game.msg || game.msgT > s.left + 0.3) { s.msg = game.msg; s.t0 = SKIN.t; s.fresh = true; } else s.fresh = false; s.left = game.msgT;
     const T = waveNow(), whole = T.name && game.msg === tr('msg.wave', { wave: waveLabel(), name: T.name }), act = game.act && game.act.msg === game.msg ? game.act : null;
-    return { t: SKIN.t - s.t0, left: game.msgT, fresh: s.fresh, label: whole ? waveLabel() : '', name: whole ? T.name : game.msg, line: game.msg2 || '', act: act ? act.text : '', more: act ? act.more : '', boss: !!(whole && T.boss) };
+    return { t: SKIN.t - s.t0, left: game.msgT, fresh: s.fresh, label: whole ? waveLabel() : '', name: whole ? T.name : game.msg, line: game.msg2 || '', act: act ? act.text : '', more: act ? act.more : '', rule: act ? act.rule : '', boss: !!(whole && T.boss) };
   },
   cards(draw) { // the card screen: calls draw for each card with all there is to know about it
     const pk = game.pick, L = pickLayout(), ready = pk.t >= 0.7;

@@ -57,6 +57,7 @@
   #menu .snd b { color: #cfd8e3; font-weight: 600; }
   #mSndText { display: none; width: 100%; height: 110px; margin-top: 8px; box-sizing: border-box; font: 11px/1.4 monospace; background: #0b0e13; color: #cfd8e3; border: 1px solid #364355; }
   #menu .help { margin-top: 18px; color: #8fa3b8; font-size: 13px; line-height: 1.6; }
+  #menu #mRecNote, html body.small #menu #mRecNote { margin-top: 5px; font-size: 12px; line-height: 1.4; }
   #menu label.chk { display: flex; gap: 10px; align-items: center; margin-top: 16px; color: #b9c6d6; }
   #menu label.chk input { width: 20px; height: 20px; }
   body.nodev #panel { display: none; }
@@ -109,6 +110,8 @@
   <button class="big" id="mRestart" data-tr="menu.restart"></button>
   <div class="snd"><span><span data-tr="menu.snd"></span> <b id="mSndV"></b></span><span class="two"><button id="mSndNew" data-tr="menu.snd.new"></button><button id="mSndCopy" data-tr="menu.snd.copy"></button></span></div>
   <textarea id="mSndText" readonly></textarea>
+  <button class="row pickrow" id="mRec"><span data-tr="rec.export"></span><span class="val" id="mRecV"></span></button>
+  <div class="help" id="mRecNote"></div>
   <div class="help" id="mHelp"></div>
   <h1 id="mCtlT" data-tr="ctl.title"></h1>
   <div id="mCtl"></div>
@@ -137,6 +140,7 @@ window.addEventListener('load', () => { try { if (window.__thrust) sessionStorag
 <script src="lang-cs.js"></script>
 <script>startLang();</script>
 <script src="defaults.js"></script>
+<script src="hard.js"></script>
 <script src="rock3d.js"></script>
 <script src="rockgl.js"></script>
 <script src="rockkit.js"></script>
@@ -182,6 +186,7 @@ window.addEventListener('load', () => { try { if (window.__thrust) sessionStorag
 <script src="ship-anvil.js"></script>
 <script src="controls.js"></script>
 <script src="peek.js"></script>
+<script src="record.js"></script>
 <script src="skin.js"></script>
 <script src="skin-heat.js"></script>
 <script>
@@ -394,8 +399,8 @@ function dealCards(n) { // the cards of a run that starts late: one from the off
 function openPick() {
   if (game.wave >= 12 && game.wave < 22 && !LAB && rockGL) reefMore(); // the slabs of the Reef (wave 22) are heavy to make: one a pick, while nothing moves
   else if (game.wave >= 25 && game.wave < FINAL_WAVE && !LAB && rockGL) for (let i = 0; i < 3 && sleepMore(); i++); // and so are the pieces of the Sleeper (wave 40) and of the reef on it: thirty-three
-  const cards = makeOffer();
-  game.state = 'pick'; game.pick = { cards, t: 0, sel: cards.length ? Math.min(1, cards.length - 1) : 3, down: -1, chosen: -1, doneT: 0 };
+  game.state = 'pick'; const cards = makeOffer(); // the state first: a card whose figure goes by the act says what it will be in the next wave
+  game.pick = { cards, t: 0, sel: cards.length ? Math.min(1, cards.length - 1) : 3, down: -1, chosen: -1, doneT: 0 };
   logEvent({ k: 'offer', wave: game.wave, cards: cards.map(c => [c.id, RARITY[c.q || 0].name].concat(c.was >= 0 ? [RARITY[c.was].name] : [])) }); // what was on the table, with what a better copy would replace. The pick follows as 'upgrade'
   stick = null; dropButtons(); flushLog();
 }
@@ -541,6 +546,7 @@ canvas.addEventListener('pointerdown', e => {
   if (paused) return;
   if (e.pointerType === 'touch') touchUI = true;
   if (PEEK.press(e)) { e.preventDefault(); return; } // on the last screens: the sign of a card, see peek.js
+  if (REC.touch(e)) return; // and there the button that exports the recording, see record.js. No preventDefault: its click has to come
   if (game.title) { setBot('off'); startRun(); e.preventDefault(); return; }
   if (game.state === 'pick') { if (BOT.on) setBot('off'); const pk = game.pick, i = pickAt(...CTL.at(e)); pk.down = i >= 0 && i === pk.sel && pk.armed ? i : -1; if (i >= 0 && pk.t >= 0.7) { pk.sel = i; pk.armed = true; } e.preventDefault(); return; }
   if (game.state === 'won') { if (BOT.on) setBot('off'); continueRun(); e.preventDefault(); return; }
@@ -578,7 +584,7 @@ const ARM_SIGHTS = false; // the dashed lines that showed where a Trident's fork
 const PILOT = { who: 'human' }; // the bot changes this when it is flying
 
 // ---------- flight recorder ----------
-// Every step is recorded and sent to the server on this PC in 5 second pieces. Nothing is sent anywhere else.
+// Every step is recorded, in 5 second pieces. At home they are sent to the server on this PC. Anywhere else nothing is sent: there they stay in the memory of the page, for a file the player can export (record.js).
 const LOG = { ok: null, ptr: '', seq: 0, headerSent: false,
   session: new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6) };
 let chunk = null;
@@ -694,14 +700,17 @@ function showStep(dt) {
 }
 const TEST_RUN = /[?&]norec\b/.test(location.search) || BENCH_N > 0 || !!SHOW; // automated runs: no recording, no start screen
 // Flight recordings go to the owner's own server (serve.py) and nowhere else. Served from any other place,
-// a published copy for instance, the game records nothing and sends nothing.
-const AT_HOME = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|[^.]+\.local)$/.test(location.hostname);
-const NO_REC = TEST_RUN || !AT_HOME;
+// a published copy for instance, the game sends nothing: it keeps the recording in memory until the page is left (record.js).
+// ?away: at home, too, as if it were such a place. On a published copy it changes nothing.
+const AT_HOME = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|[^.]+\.local)$/.test(location.hostname) && !/[?&]away\b/.test(location.search);
+const NO_REC = TEST_RUN || !AT_HOME; // nothing is sent
+REC.on = !AT_HOME && !TEST_RUN; if (REC.on) LOG.session = LOG.session.slice(0, 12) + '00' + LOG.session.slice(14); // what a stranger hands over says when to the minute, not to the second
 const FPS_FINE = 59, fpsCol = () => fps >= FPS_FINE ? '#7fd18b' : '#e6c34a'; // the frame rate read-out under the score, for everybody: green at 60 and up, yellow below. 59: a screen of 60 often measures as 59
 if (SHOW) document.body.classList.add('show'); // used by automated tests so they leave no recordings
 const held = [];   // events from idle pieces that were not sent
 const unsent = []; // pieces that failed to send are tried again with the next one
 function post(obj, leaving) {
+  if (REC.on) { if (!obj.ping) REC.add(obj); return Promise.resolve(); }
   if (NO_REC) return Promise.resolve();
   // keepalive lets a send finish while the page closes, but browsers cap it at 64 KB in flight
   return fetch('log', { method: 'POST', body: JSON.stringify(obj), keepalive: !!leaving })
@@ -720,7 +729,7 @@ function flushLog(leaving) {
     bits: c.bits, a: c.a, x: c.x, y: c.y, vx: c.vx, vy: c.vy, sx: c.sx, sy: c.sy, th: c.th, foes: c.foes, st: c.st, events };
   if (!LOG.headerSent) {
     LOG.headerSent = true;
-    out.header = { v: 5, game: true, lab: LAB || undefined, start: START > 1 ? START : undefined, pilot: PILOT, started: new Date().toISOString(), device: DEVICE, controls: CTL.report(), standalone: STANDALONE,
+    out.header = { v: 5, game: true, lab: LAB || undefined, start: START > 1 ? START : undefined, pilot: PILOT, started: (REC.on ? new Date(Math.floor(Date.now() / 60000) * 60000) : new Date()).toISOString(), device: DEVICE, controls: CTL.report(), standalone: STANDALONE,
       screenPx: [screen.width, screen.height], ua: navigator.userAgent,
       screen: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1], touchPoints: navigator.maxTouchPoints || 0,
       world: [WORLD_W, WORLD_H], view: [VIEW_W, VIEW_H], stepsPerSecond: STEPS_PER_SECOND, solidRocks: true,
@@ -765,7 +774,7 @@ function syncMenu() {
     box.style.display = game.title || !game.wave ? 'none' : '';
     box.innerHTML = '<b>' + esc(T.name ? tr('msg.wave', { wave: waveLabel(), name: T.name }) : waveLabel()) + '</b><span>' + esc(T.line || tr('menu.collect', { n: game.quota })) + '</span>' + T.more.concat(tips).map(s => '<i>' + esc(s) + '</i>').join('');
   }
-  CTL.sync(); document.getElementById('mHelp').innerHTML = trGaps(touchUI ? tr('menu.help.touch') : (langsOffered().length > 1 ? tr('menu.help.lang') : '') + (DEV ? '  ' + tr('menu.help.dev') : '')) + (DEV ? '<br>' + SOUND.health() : ''); // how the sound is doing, for whoever has the workshop tools on
+  REC.show(); CTL.sync(); document.getElementById('mHelp').innerHTML = trGaps(touchUI ? tr('menu.help.touch') : (langsOffered().length > 1 ? tr('menu.help.lang') : '') + (DEV ? '  ' + tr('menu.help.dev') : '')) + (DEV ? '<br>' + SOUND.health() : ''); // how the sound is doing, for whoever has the workshop tools on
   document.getElementById('mLangV').textContent = LANG.name; document.getElementById('mSndV').textContent = tr('menu.snd.' + SOUND.status); document.getElementById('mSndCopy').textContent = tr('menu.snd.copy'); document.getElementById('mSndText').style.display = '';
   THRUST_MUSIC.rest(paused && !autoPaused && !BENCH_N ? P.music / 100 : 0, P.volume / 100); // the piece for the pause menu, see music-kit.js
 }
@@ -956,7 +965,7 @@ function waveTypeFor(n) {
 // The ship grows with the campaign, act by act: rams, pickup weapons and Blasts, never the laser. The laser grows by its cards, and this is
 // what keeps the bow and the big weapons worth using beside it. The banner that opens an act says so.
 const ACT_AS = +(new URLSearchParams(location.search).get('act')) || 0; // &act=4: play as that act for strength and enemy damage, to try a lab wave as it will be in the campaign
-const actIdx = () => ACT_AS ? clamp(ACT_AS - 1, 0, 3) : clamp(Math.floor((game.wave - 1) / ACT_LEN), 0, 3);
+const actIdx = (w = game.wave) => ACT_AS ? clamp(ACT_AS - 1, 0, 3) : clamp(Math.floor((w - 1) / ACT_LEN), 0, 3);
 const ACT_MIGHT = [1, 1.3, 1.6, 1.9], might = () => game.title ? 1 : ACT_MIGHT[actIdx()];
 // What stands against it grows too. foeHull: ordinary enemies, gently. bossHull: a part of a boss, from the wave where the campaign first has it.
 const foeHull = () => 1 + 0.015 * clamp(game.wave - 1, 0, 45), bossHull = (from, more) => clamp(1 + more * (game.wave - from), 0.6, 1 + more * 40);
@@ -1012,7 +1021,7 @@ function burstStep(dt) {
       if (r.material === 'volatile') destroyRock(r, 'burst', dx, dy); else damageRock(r, BURST.rock, 'burst', dx, dy); } // a volatile neighbour goes too, a moment later
     for (const e of enemies.slice()) if (e.kind !== 'kiln' && e.kind !== 'anchor' && e.kind !== 'courier' && !(FOES[e.kind] && FOES[e.kind].noBurst) && away(e, e.r) < BURST.r) damageEnemy(e, BURST.foe * foeHull(), 'burst');
     const hit = game.state === 'play' && !(ship.sledge > 0) && away({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H) }, SHIP_R) < BURST.r;
-    const hull = hit ? hurtShip(BURST.ship * foeBite()) : 0;
+    LED.by = 'burst'; const hull = hit ? hurtShip(BURST.ship * foeBite(), 'burst') : 0;
     if (hit) particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: ship.vx * 0.5, vy: ship.vy * 0.5 - 80, age: 0, life: 0.9, color: 'text', text: hurtText(hull, BURST.ship * foeBite()), tint: COL.hit });
     burst(b.x, b.y, 16, 380, '#ff7a3c', 0.5); thump(b.x, b.y, 0.14, '255,120,60', 0.1);
     sfx('boltBurst', b.x, b.y); logEvent({ k: 'burst', hit: hit ? 1 : 0, hull: Math.round(hull), speed: Math.round(Math.hypot(ship.vx, ship.vy)) });
@@ -1073,7 +1082,7 @@ function announceWave() {
   game.msgT = T.name ? 9 : 3; // long enough to read the line and still look at the field
   const a = (game.wave - 1) / ACT_LEN, act = !LAB && a % 1 === 0 && a < ACTS;
   banner(() => T.name ? tr('msg.wave', { wave: waveLabel(), name: T.name }) : tr('msg.ore', { wave: waveLabel(), n: game.quota }), () => T.line,
-    act && (() => ({ text: tr('act.title', { n: a + 1, name: tr('act.' + (a + 1)).toUpperCase() }), msg: game.msg, more: a ? tr('act.might', { n: Math.round(100 * (ACT_MIGHT[a] / ACT_MIGHT[a - 1] - 1)) }) : '' }))); // the first wave of an act says so, above its own banner
+    act && (() => ({ text: tr('act.title', { n: a + 1, name: tr('act.' + (a + 1)).toUpperCase() }), msg: game.msg, more: a ? tr('act.might', { n: Math.round(100 * (ACT_MIGHT[a] / ACT_MIGHT[a - 1] - 1)) }) : '', rule: a === OWN_FROM && OWN_ON ? tr('act.hull') : '' }))); // the first wave of an act says so, above its own banner
   if (game.act) game.msgT = Math.max(game.msgT, 5);
 }
 function nextWave() {
@@ -1113,6 +1122,7 @@ function retryWave() { // after the hull is destroyed: same wave again; the scor
 }
 function startRun(attract) {
   for (const r of rocks) logEvent({ k: 'gone', id: r.id });
+  if (!attract) REC.run++;
   if (game.title) { keys.up = keys.fire = false; specialQueued = altQueued = alt2Queued = cycleQueued = false; kindQueued = ''; } // the showcase lets go of the controls
   game.title = !!attract; UP = {}; game.sat = null; game.pick = null; game.ramCount = 0; game.weld = 0; game.magPart = 0;
   game.wtypes = {}; game.bag = []; game.bossBag = []; game.won = false; game.shipBonus = 0;
@@ -1201,8 +1211,8 @@ function collectOre(o) {
   game.mult = Math.min(9, 1 + Math.floor(game.chainN / 4)); // every 4 pieces in a row raises the multiplier
   if (game.mult > game.bestMult) game.bestMult = game.mult;
   if (game.mult > game.run.bestMult) game.run.bestMult = game.mult;
-  if (up('weld')) { game.weld += o.value; while (game.weld >= cv('weld')) { game.weld -= cv('weld'); if (ship.hull < 100) { ship.hull = Math.min(100, ship.hull + 1); game.barFlash = 'hull'; game.barFlashT = 0.3; } else if (ship.shield < shieldMax()) { ship.shield = Math.min(shieldMax(), ship.shield + 1); ship.shieldFlash = Math.max(ship.shieldFlash, 0.12); } } } // Ore Weld: the hull first, then the shield
-  if (o.ingot && up('press+')) { ship.shield = Math.min(shieldMax(), ship.shield + PRESS2); ship.shieldFlash = 0.4; foeSay(tr('say.gain', { n: PRESS2 }), COL.shield); } // Press II
+  if (up('weld')) { game.weld += o.value; while (game.weld >= cv('weld')) { game.weld -= cv('weld'); if (ship.hull < 100) { ship.hull = Math.min(100, ship.hull + 1); ledNow().mend++; game.barFlash = 'hull'; game.barFlashT = 0.3; } else if (ship.shield < shieldMax()) { feedShield(1, 'weld'); ship.shieldFlash = Math.max(ship.shieldFlash, 0.12); } } } // Ore Weld: the hull first, then the shield
+  if (o.ingot && up('press+')) { feedShield(PRESS2, 'press+'); ship.shieldFlash = 0.4; foeSay(tr('say.gain', { n: PRESS2 }), COL.shield); } // Press II
   const gain = o.value * game.mult;
   game.ore += o.value;          // the quota counts ore as it is; the multiplier is for score
   addScore(gain * 10); oreCollected++; if (o.ingot) sfx('ingot'); else sfx('ore', null, null, { n: game.chainN, low: GEAR.slide > 0 });
@@ -1222,7 +1232,7 @@ function endEncounter(r) {
     clear: Math.round(e.min), rel: Math.round(e.rel), speed: Math.round(e.sp), thr: e.thr, hits: e.hits });
   if (!e.hits && e.min < SHAVE.near && e.rel > SHAVE.speed && game.state === 'play') { // a close, fast pass charges the laser
     grazes++;
-    if (up('shave')) { ship.shield = Math.min(shieldMax(), ship.shield + cv('shave')); ship.shieldFlash = 0.3;
+    if (up('shave')) { feedShield(cv('shave'), 'shave'); ship.shieldFlash = 0.3;
       particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: ship.vx * 0.6, vy: ship.vy * 0.6 - 70, age: 0, life: 0.7, color: 'text', text: tr('say.close', { n: cv('shave') }), tint: COL.shield }); }
     if (up('shave+')) shaveKick(); // Close Shave II
   }
@@ -1371,6 +1381,14 @@ function spawnSentry() {
     state: 'cool', t: rnd(2, 3.5), ox: 0, oy: 0, hitFlash: 0, block: 0 });
   logEvent({ k: 'espawn', kind: 'sentry' });
 }
+// Lookouts: a few Sentries more in some waves of acts 3 and 4 (lookouts in waves-new.js). They do not come at the ship from where it appears, as spawnSentry has it: each begins beside a large rock
+// with ore in it that has the most others round it, beyond its own range of the ship (1300) and far from the other Sentries.
+function lookouts(n) {
+  for (; n > 0; n--) { let best = null, top = 0;
+    for (const r of rocks) { if (r.size < 3 || r.material === 'stone' || r.material === 'volatile' || foeDist(r, ship) < 1400 || enemies.some(e => e.kind === 'sentry' && foeDist(e, r) < 900)) continue; let k = 1; for (const q of rocks) if (q !== r && foeDist(q, r) < 600) k += q.material === 'stone' ? 1 : 2; if (k > top) { top = k; best = r; } }
+    spawnSentry(); const s = enemies[enemies.length - 1]; s.lookout = true; if (!best) continue; // no such rock: it comes as any other
+    const a = Math.atan2(wrapDelta(best.y - ship.y, WORLD_H), wrapDelta(best.x - ship.x, WORLD_W)), d = best.hitR + s.r + 30; s.x = mod(best.x + Math.cos(a) * d, WORLD_W); s.y = mod(best.y + Math.sin(a) * d, WORLD_H); } // behind it, as the ship sees it
+}
 // Burr: a spiked drifter that settles beside an ore-rich rock. It never attacks; it is in the way.
 function spawnBurr() {
   const far = r => Math.hypot(wrapDelta(r.x - ship.x, WORLD_W), wrapDelta(r.y - ship.y, WORLD_H)) > 600 &&
@@ -1476,6 +1494,7 @@ function setupWaveEnemies() {
     thinOut('sentry', Math.round(sentries * 1.2)); thinOut('burr', Math.round(burrs * 1.5)); thinOut('magpie', mags); thinOut('anchor', Math.round(spans * 1.7) * 2); if (T.mix.noPacks) thinOut('hound', 0); } // what the last wave left behind goes, where this one says so
   if (!nest) { sentries = Math.round(sentries * 1.2); burrs = Math.round(burrs * 1.5); } spans = Math.round(spans * 1.7); // the figures above are for the first, smaller world
   director.dugIn = !!nest || !!T.posts;
+  for (let i = enemies.length - 1; i >= 0; i--) if (enemies[i].lookout) enemies.splice(i, 1); // those of the last wave go with it: they are not to be counted for this one's
   let have = countKind('sentry'), made = [];
   while (have++ < sentries) { spawnSentry(); const s = enemies[enemies.length - 1]; made.push(s);
     if (nest) { const a = made.length * 2.1; s.x = mod(nest[0] + Math.cos(a) * 170, WORLD_W); s.y = mod(nest[1] + Math.sin(a) * 170, WORLD_H); } }
@@ -1483,21 +1502,36 @@ function setupWaveEnemies() {
     const guards = made.length ? made : enemies.filter(e => e.kind === 'sentry');
     for (let i = 0; i < burrs && guards.length; i++) { spawnBurr(); const b = enemies[enemies.length - 1], g = guards[i % guards.length]; b.guard = g; b.x = mod(g.x + (i % 2 ? 110 : -110), WORLD_W); b.y = mod(g.y + rnd(-60, 60), WORLD_H); }
   } else { let hb = countKind('burr'); while (hb++ < burrs) spawnBurr(); }
+  lookouts(T.lookouts ? lever('sentries', T.lookouts, 0) : 0);
   let hs = countKind('anchor') / 2; while (hs++ < spans) spawnSpan();
   director.magN = mags; director.magT = T.magGap ? 3 : 8; // Magpies turn up once there is ore lying about
   director.courN = w < 6 || ty === 'swarm' ? 0 : w < 14 ? 1 : 2; director.courT = rnd(12, 28); // a Courier crosses once or twice a wave
   if (T.mix && T.mix.couriers !== undefined) director.courN = T.mix.couriers;
   newFoesForWave(w, ty, T); if (T.setup) T.setup(w);
 }
-// Damage to the ship that is not a rock impact. The shield takes it first. After hull damage the hull
-// cannot be hurt again for a second, so a chain of hits cannot finish the ship in one moment.
-function hurtShip(cost) {
-  const fromShield = Math.min(ship.shield, cost);
-  let hullDmg = (cost - fromShield) * P.hullK;
-  if (ship.grace > 0) hullDmg = 0;
-  ship.shield -= fromShield; ship.hull -= hullDmg; ship.regenWait = shieldDelay();
-  if (hullDmg > 0) { ship.flash = 0.3; ship.grace = 1; } else ship.shieldFlash = 0.3;
+// The shield takes damage first, the hull what is left. After hull damage the hull is safe for a second (ship.grace), so that a chain of hits
+// cannot finish the ship in one moment. In acts 1 and 2 that second forgives everything. From act 3 on it is there for what the machines do:
+// what the pilot does to the ship, rams and bounces, goes on costing hull, at OWN_SHARE of what the shield could not pay, and a machine's hit that
+// is heavier than the one the hull has just paid for costs the difference. Without it a scratch made the next second of ramming free, and an empty
+// shield cost next to nothing: design/reviews/difficulty.md.
+const OWN_SHARE = 0.5; // THE NUMBER TO TURN: 0.33 is softer, 1 is harder
+const OWN_FROM = 2, OWN_ON = lever('grace', 1, 0) > 0, OWN_NOW = lever('own', OWN_SHARE, OWN_SHARE), OWN_HIT = /^(ram|bounce|knock)/; // from act 3 (they are counted from 0). OWN_HIT: the names, in the ledger, of what the pilot does to the ship
+const ownRule = () => OWN_ON && !game.title && actIdx() >= OWN_FROM && !waveNow().forgives; // forgives: a wave type that is left out, see waves-new.js
+let gracePaid = 0; // what the hull has paid for the machine's hit that began this second. The pilot's own ram counts for nothing here: it does not make a bolt cheaper
+function hullPays(d, by) { // d: what the shield could not pay. Returns what the hull loses
+  if (!(d > 0)) return 0; const own = OWN_HIT.test(by || '');
+  if (!(ship.grace > 0)) { gracePaid = own ? 0 : d; return d; }
+  if (!ownRule()) return 0; if (own) return d * OWN_NOW;
+  const more = Math.max(0, d - gracePaid); gracePaid = Math.max(gracePaid, d); return more;
+}
+function takeHit(cost, by) { // every loss but what a Limpet drinks. by: who or what it was, in one word without a space, for the ledger in hard.js. Rams begin with ram, bounces with bounce
+  const fromShield = Math.min(ship.shield, cost), full = (cost - fromShield) * P.hullK, again = ship.grace > 0, hullDmg = hullPays(full, by);
+  ship.shield -= fromShield; ship.hull -= hullDmg; ship.regenWait = shieldDelay(); ledHurt(by, fromShield, hullDmg, full - hullDmg, again);
+  if (hullDmg > 0) { ship.grace = 1; ship.flash = 0.3; if (ownRule() && OWN_HIT.test(by)) { game.barFlash = 'hull'; game.barFlashT = 0.6; } } // the bar flashes as it does for a bolt
   return hullDmg;
+}
+function hurtShip(cost, by) { // damage to the ship that is not a rock impact
+  const hullDmg = takeHit(cost, by || LED.by || 'other'); if (!(hullDmg > 0)) ship.shieldFlash = 0.3; return hullDmg;
 }
 function killEnemy(e, by) {
   const F = FOES[e.kind]; // the newer enemies keep their figures in foes.js
@@ -1535,8 +1569,8 @@ function killEnemy(e, by) {
     const type = rollDrop(dropTable('magpie'));
     pickups.push({ type, x: e.x, y: e.y, vx: e.vx * 0.2, vy: e.vy * 0.2, age: 0, life: 14 });
   }
-  if (burr && by === 'ram') ship.shield = Math.min(shieldMax(), ship.shield + 8); // breaking a folded Burr pays shield back
-  if (by === 'ram' && sp >= 600 && !burr) { ship.shield = Math.min(shieldMax(), ship.shield + 8); if (game.chainN > 0) game.chainT = P.chainTime; } // a fast kill pays back
+  if (burr && by === 'ram') feedShield(8, 'burr'); // breaking a folded Burr pays shield back
+  if (by === 'ram' && sp >= 600 && !burr) { feedShield(8, 'fastkill'); if (game.chainN > 0) game.chainT = P.chainTime; } // a fast kill pays back
   if (by.slice(0, 3) === 'ram' && sp >= 600 && up('dividend') && ++game.ramCount >= cv('dividend')) { game.ramCount = 0; ship.ammo++; game.barFlash = 'blast'; game.barFlashT = 0.9;
     particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: ship.vx * 0.6, vy: ship.vy * 0.6 - 80, age: 0, life: 1.0, color: 'text', text: tr('say.oneblast'), tint: COL.blast }); }
   if (by === 'ram' && sp >= 600 && up('shock')) shockRing(e.x, e.y);
@@ -1595,7 +1629,7 @@ function stepEnemies(dt, alive) {
     if (e.hitFlash > 0) e.hitFlash -= dt;
     let dx = wrapDelta(ship.x - e.x, WORLD_W); if ((dx > FAR || dx < -FAR) && FOLLOWS[e.kind]) dx = comeRound(e, dx);
     const dy = wrapDelta(ship.y - e.y, WORLD_H), d = Math.hypot(dx, dy) || 1e-6; // from enemy to ship
-    if (FOES[e.kind]) { FOES[e.kind].step(e, dt, alive, dx, dy, d, shipSpeed); continue; }
+    LED.by = e.kind; if (FOES[e.kind]) { FOES[e.kind].step(e, dt, alive, dx, dy, d, shipSpeed); continue; }
     if (e.kind === 'hound') {
       if (e.bite > 0) e.bite -= dt;
       if (e.stun > 0) e.stun -= dt;
@@ -1637,7 +1671,7 @@ function stepEnemies(dt, alive) {
         const toward = -(ship.vx * dx + ship.vy * dy) / d; // the ship's own speed toward the Hound
         if (toward + ramEase() >= (e.lead ? LEADER.ram : P.houndRam) || (e.caught > 0 && -((ship.vx - e.vx) * dx + (ship.vy - e.vy) * dy) / d >= FLOWS.ram)) { ramPay(); killEnemy(e, 'ram'); continue; }
         if (e.bite <= 0 && e.stun <= 0 && !(e.scat > 0) && !(e.caught > 0)) { // caught slow: it bites, is knocked away stunned, and the ship is not moved
-          const hd = hurtShip((P.houndBite + (e.lead ? 8 : 0)) * foeBite());
+          const hd = hurtShip((P.houndBite + (e.lead ? 8 : 0)) * foeBite(), 'hound');
           e.stun = 1; e.bite = 1.2; e.vx = -dx / d * 320; e.vy = -dy / d * 320;
           logEvent({ k: 'bite', hull: +hd.toFixed(1), shield: Math.round(ship.shield), speed: Math.round(shipSpeed) });
         }
@@ -1678,7 +1712,7 @@ function stepEnemies(dt, alive) {
           const impact = -vn, front = e.state !== 'vent' && Math.abs(wrapAngle(Math.atan2(dy, dx) - e.a)) < rad(45);
           const dmg = P.ramK * might() * impact / 100 * (front ? 0.25 : 1), cost = Math.max(0.5, P.shieldCost * impact / 100);
           if ((!front && impact + ramEase() >= 220) || dmg >= e.hp) { ramPay(); killEnemy(e, front ? 'ram-front' : 'ram'); ship.vx *= 0.92; ship.vy *= 0.92; continue; }
-          hurtShip(cost); if (impact > 40) rollEnd('bounce'); e.hp -= dmg; e.hitFlash = 0.25; if (front) e.block = 0.25;
+          hurtShip(cost, 'bounce:machine'); if (impact > 40) rollEnd('bounce'); e.hp -= dmg; e.hitFlash = 0.25; if (front) e.block = 0.25;
           logEvent({ k: 'sbounce', front: front ? 1 : 0, impact: Math.round(impact) });
           const clear = d - e.r - SHIP_R; ship.x -= nx * clear; ship.y -= ny * clear;
           const k = (1 + P.bounceLarge / 100) * vn; ship.vx -= k * nx; ship.vy -= k * ny;
@@ -1719,7 +1753,7 @@ function stepEnemies(dt, alive) {
           const impact = -vn;
           if (folded && impact + ramEase() >= 300) { killEnemy(e, 'ram'); ship.vx *= 0.95; ship.vy *= 0.95; continue; }
           if (!folded && impact >= 150) { // onto the spines at speed: it costs a chunk, throws the ship back, and the Burr is unharmed (a slow nudge only bounces)
-            const hd = hurtShip(P.burrCost * foeBite());
+            const hd = hurtShip(P.burrCost * foeBite(), 'burr');
             game.jolt = 0.3; game.barFlash = hd > 0 ? 'hull' : 'shield'; game.barFlashT = 0.6; e.hitFlash = 0.2;
             burst(mod(ship.x, WORLD_W), mod(ship.y, WORLD_H), 16, 480, '#f0e0c0', 0.5);
             particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: 0, vy: -80, age: 0, life: 1.0, color: 'text',
@@ -1761,8 +1795,8 @@ function stepEnemies(dt, alive) {
         if (vn < 0) {
           const impact = -vn;
           let gone = false;
-          if (vent && impact + ramEase() >= 400) { hurtShip(ramCost()); gone = damageEnemy(e, KILN.ram * might(), 'ram'); if (!vent.dead) logEvent({ k: 'portram', left: Math.round(vent.hp) }); game.jolt = Math.max(game.jolt, 0.15); } // into the open port at speed: it breaks
-          else if (impact > 40) { const cost = Math.max(0.5, P.shieldCost * impact / 100), hd = hurtShip(cost); e.block = 0.2; rollEnd('bounce');
+          if (vent && impact + ramEase() >= 400) { hurtShip(ramCost(), 'ram:boss'); gone = damageEnemy(e, KILN.ram * might(), 'ram'); if (!vent.dead) logEvent({ k: 'portram', left: Math.round(vent.hp) }); game.jolt = Math.max(game.jolt, 0.15); } // into the open port at speed: it breaks
+          else if (impact > 40) { const cost = Math.max(0.5, P.shieldCost * impact / 100), hd = hurtShip(cost, 'bounce:machine'); e.block = 0.2; rollEnd('bounce');
             sfx('thud', null, null, { impact }); sfx('clang', null, null, { f: 90, v: clamp(impact / 600, 0.3, 1) }); sfx(hd > 0 ? 'hull' : 'shield');
             logEvent({ k: 'kbounce', impact: Math.round(impact), vent: vent ? 1 : 0, hull: +hd.toFixed(1), shield: Math.round(ship.shield) }); }
           if (gone) continue;
@@ -1782,7 +1816,7 @@ function stepEnemies(dt, alive) {
         const cs = Math.cos(c.ang), sn = Math.sin(c.ang), reach = c.L - e.r;
         const on = (x, y, w) => { const px = wrapDelta(x - c.x, WORLD_W), py = wrapDelta(y - c.y, WORLD_H); return Math.abs(px * cs + py * sn) < reach && Math.abs(py * cs - px * sn) < w; };
         if (alive && c.zap <= 0 && on(ship.x, ship.y, 13)) { // across the beam: it costs, and nothing else. The ship is not slowed or turned.
-          const hd = hurtShip(25 * foeBite()); c.zap = 1; game.jolt = 0.3; game.barFlash = hd > 0 ? 'hull' : 'shield'; game.barFlashT = 0.6;
+          const hd = hurtShip(25 * foeBite(), 'span'); c.zap = 1; game.jolt = 0.3; game.barFlash = hd > 0 ? 'hull' : 'shield'; game.barFlashT = 0.6;
           burst(mod(ship.x, WORLD_W), mod(ship.y, WORLD_H), 18, 520, '#ff7a6a', 0.5); sfx(hd > 0 ? 'hull' : 'shield');
           particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: ship.vx * 0.6, vy: ship.vy * 0.6 - 80, age: 0, life: 1.0, color: 'text', text: hurtText(hd, 25), tint: COL.hit });
           logEvent({ k: 'zap', hull: +hd.toFixed(1), shield: Math.round(ship.shield), speed: Math.round(shipSpeed) });
@@ -1816,7 +1850,7 @@ function stepEnemies(dt, alive) {
         if (vn < 0) {
           const impact = -vn, flank = Math.abs(nx * e.ux + ny * e.uy) < 0.72;
           if (flank && impact + ramEase() >= 300) { ramPay(); killEnemy(e, 'ram'); ship.vx *= 0.92; ship.vy *= 0.92; continue; } // into its side at speed
-          rollEnd('bounce'); const hd = hurtShip(20); e.block = 0.25; // its nose, or too slow: run down
+          rollEnd('bounce'); const hd = hurtShip(20, 'courier'); e.block = 0.25; // its nose, or too slow: run down
           game.jolt = 0.3; game.barFlash = hd > 0 ? 'hull' : 'shield'; game.barFlashT = 0.6;
           sfx('clang', null, null, { f: 180 }); sfx(hd > 0 ? 'hull' : 'shield');
           particles.push({ x: mod(ship.x, WORLD_W), y: mod(ship.y, WORLD_H), vx: 0, vy: -80, age: 0, life: 1.0, color: 'text', text: hurtText(hd, 20), tint: COL.hit });
@@ -1899,7 +1933,7 @@ function stepEnemies(dt, alive) {
       blasts.push({ x: b.x, y: b.y, age: 0, life: 0.3, R: 90, color: '255,90,60' });
       const hit = alive && sd < 90 + SHIP_R;
       if (!hit) sfx('boltBurst', b.x, b.y);
-      const hd = hit ? hurtShip(P.boltCost * foeBite()) : 0;
+      LED.by = 'bolt'; const hd = hit ? hurtShip(P.boltCost * foeBite(), 'bolt') : 0;
       if (hit) { // a bolt hit has to be felt: the view jolts, the screen edge flashes red, sparks fly, the loss is shown
         game.jolt = 0.45; game.barFlash = hd > 0 ? 'hull' : 'shield'; game.barFlashT = 0.6;
         burst(mod(ship.x, WORLD_W), mod(ship.y, WORLD_H), 26, 620, '#ff5a3c', 0.7);
@@ -2379,11 +2413,9 @@ function step(dt) {
           // a ram that destroys the rock costs a flat amount by its size; one that bounces off costs by how hard it hit
           const pinned = pinForce() > 1, ease = noseEase(nx, ny); // Pinball, Spearhead II
           const lane = (killed || through) && laneFree(r); // Open Lane: free in here
-          const cost = lane ? 0 : killed ? rollCost(ramCost(P.ramKillCost * r.size) * ease) : through ? rollCost(ramCost(P.shieldCost * impact / 100) * ease) : Math.max(0.5, P.shieldCost * impact / 100);
-          const fromShield = Math.min(ship.shield, cost), hullDmg = ship.grace > 0 ? 0 : (cost - fromShield) * P.hullK;
-          ship.shield -= fromShield; ship.hull -= hullDmg; if (hullDmg > 0) ship.grace = 1;
-          ship.regenWait = shieldDelay();
-          if (hullDmg > 0) ship.flash = 0.3; else if (cost > 0) ship.shieldFlash = 0.3;
+          const price = killed ? P.ramKillCost * r.size : P.shieldCost * impact / 100, cost = lane ? 0 : killed || through ? rollCost(price, ease) : Math.max(0.5, price);
+          const hullDmg = takeHit(cost, killed || through ? 'ram:rock' : 'bounce:rock'); if (lane) ledRam(price, [['lane', 0]], 0);
+          if (!(hullDmg > 0) && cost > 0) ship.shieldFlash = 0.3;
           logEvent({ k: 'hit', rock: r.id, size: r.size, rockR: Math.round(r.hitR), impact: Math.round(impact), rel: Math.round(rel), clean: clean ? 1 : undefined, wide: wide ? Math.round(clear) : undefined, lane: lane ? 1 : undefined,
             thr: Math.round(level * 100), nose: Math.round(Math.cos(ship.a) * -nx * 100 + Math.sin(ship.a) * -ny * 100),
             dmg: Math.round(dmg), killed: killed ? 1 : 0, cost: +cost.toFixed(1), hullDmg: +hullDmg.toFixed(1),
@@ -2423,7 +2455,7 @@ function step(dt) {
     if (game.lives <= 0) { game.over = true; game.timer = 2.5; game.newBest = !PRACTICE && game.score > game.bestAtStart && game.score > 0;
       if (!game.title && !PRACTICE && game.wave > game.bestWave) { game.bestWave = game.wave; try { localStorage.setItem('thrust.bestWave', String(game.bestWave)); } catch (e) {} } }
     burst(mod(ship.x, WORLD_W), mod(ship.y, WORLD_H), 60, 500, COL.hull, 1.2);
-    logEvent({ k: game.over ? 'over' : 'dead', wave: game.wave, score: game.score });
+    logEvent({ k: game.over ? 'over' : 'dead', wave: game.wave, score: game.score, by: undefined, led: ledOut() });
     ship.vx *= 0.2; ship.vy *= 0.2;
   }
 
@@ -2433,8 +2465,8 @@ function step(dt) {
     p.age += dt; p.x = mod(p.x + p.vx * dt, WORLD_W); p.y = mod(p.y + p.vy * dt, WORLD_H);
     if (alive && Math.hypot(wrapDelta(p.x - ship.x, WORLD_W), wrapDelta(p.y - ship.y, WORLD_H)) < SHIP_R + 26) {
       let say = tr('got.' + p.type, { n: GAIN[p.type] });
-      if (p.type === 'shield') { ship.shield = Math.min(shieldMax(), ship.shield + 40); ship.shieldFlash = 0.5; }
-      else if (p.type === 'hull') ship.hull = Math.min(100, ship.hull + 30);
+      if (p.type === 'shield') { feedShield(40, 'pickup'); ship.shieldFlash = 0.5; }
+      else if (p.type === 'hull') { ledNow().mend += Math.min(30, 100 - ship.hull); ship.hull = Math.min(100, ship.hull + 30); }
       else if (p.type === 'life') game.lives++; // no upper limit
       else if (inSlot(p.type)) say = slotLoad(p.type); // see cards-new.js
       else ship.ammo += 2; // no upper limit here either
@@ -2474,7 +2506,8 @@ function step(dt) {
 
   // shield recharges by itself after a quiet moment
   if (ship.regenWait > 0) ship.regenWait -= dt;
-  else if (alive && ship.shield < shieldMax()) ship.shield = Math.min(shieldMax(), ship.shield + regenNow(speed) * dt);
+  else if (alive && ship.shield < shieldMax()) { const was = ship.shield; ship.shield = Math.min(shieldMax(), ship.shield + regenNow(speed) * dt); ledAdd('back', 'recharge', ship.shield - was); }
+  ledStep(dt, speed);
 
   // waves
   if (game.msgT > 0) game.msgT -= dt;
@@ -2493,7 +2526,7 @@ function step(dt) {
     { const key = boss ? 'wave.' + game.wtype + '.broken' : swarm ? 'msg.swarm' : WT.only ? 'msg.convoy' : 'msg.quota'; banner(() => tr(key)); } game.msgT = game.timer;
     ship.shield = shieldMax(); ship.hull = Math.min(100, ship.hull + P.waveRepair); ship.regenWait = 0; // a cleared wave tops the ship up
     logEvent({ k: 'cleared', wave: game.wave, score: game.score, beamOn, beamHit, shield: Math.round(ship.shield), hull: Math.round(ship.hull),
-      seconds: Math.round(game.waveT), ore: game.ore, quota: game.quota, oreCollected, oreMissed, bestMult: game.bestMult });
+      seconds: Math.round(game.waveT), ore: game.ore, quota: game.quota, oreCollected, oreMissed, bestMult: game.bestMult, led: ledOut() });
   } else if (game.state === 'play' && !game.title && (game.fieldT = (game.fieldT || 0) + dt) > 1) { game.fieldT = 0; // once a second: has the field been mined thin?
     // Late quotas are bigger than one field holds. Below 45 % of a full field round the ship, more rocks drift in there, back up to 75 %.
     const want = fieldWant() / 3, have = fieldNear(); if (have < (WT.thin || 0.45) * want && fieldSize() < 3.3 * want) { const n = Math.max(3, Math.round((WT.thin || 0.75) * want - have)); spawnWave(n); logEvent({ k: 'refill', rocks: n }); }
@@ -3197,7 +3230,7 @@ function draw() {
     ctx.fillStyle = '#cfd8e3'; ctx.font = '600 30px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     fitType(game.msg, W - 40); ctx.fillText(game.msg, W / 2, H * 0.28);
     ctx.font = '600 17px ' + FONT; const under = game.msg2 ? wrapLines(game.msg2, W - 40) : [], push = 22 * Math.max(0, under.length - 1); // a line too long for the screen takes two, and what is below it moves down
-    if (game.act && game.act.msg === game.msg) { ctx.save(); ctx.fillStyle = '#ffb454'; ctx.font = '700 13px ' + FONT; spaced(game.act.text, W / 2, H * 0.28 + (H < 640 ? 62 + push : -36), 4, W - 40); if (game.act.more) { ctx.font = '600 15px ' + FONT; fitType(game.act.more, W - 40); ctx.fillText(game.act.more, W / 2, H * 0.28 + push + (H < 640 ? 84 : 62)); } ctx.restore(); } // on a low screen the hints are where it would stand
+    if (game.act && game.act.msg === game.msg) { ctx.save(); ctx.fillStyle = '#ffb454'; ctx.font = '700 13px ' + FONT; spaced(game.act.text, W / 2, H * 0.28 + (H < 640 ? 62 + push : -36), 4, W - 40); if (game.act.more) { ctx.font = '600 15px ' + FONT; fitType(game.act.more, W - 40); ctx.fillText(game.act.more, W / 2, H * 0.28 + push + (H < 640 ? 84 : 62)); } if (game.act.rule) { ctx.font = '600 15px ' + FONT; fitType(game.act.rule, W - 40); ctx.fillText(game.act.rule, W / 2, H * 0.28 + push + (H < 640 ? 104 : 84)); } ctx.restore(); } // on a low screen the hints are where it would stand
     if (game.msg2) { ctx.fillStyle = '#ffd9a0'; ctx.font = '600 17px ' + FONT; under.forEach((l, i) => ctx.fillText(l, W / 2, H * 0.28 + 34 + 22 * i)); }
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
@@ -3210,11 +3243,11 @@ function draw() {
     ctx.fillStyle = '#ffb454'; ctx.fillRect(W / 2 - tw / 2, y - 19 - more, 3, 38 + more);
     ctx.fillStyle = '#f2e6d2'; lines.forEach((l, i) => ctx.fillText(l, W / 2 + 2, y - more + 24 * i)); ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
-  if (!PEEK.up()) PEEK.off();
+  if (!PEEK.up()) { PEEK.off(); REC.off(); }
   if (game.title) drawTitle();
   else if (game.state === 'pick') drawPick();
-  else if (game.state === 'won') { drawWon(); PEEK.draw(); }
-  else if (!alive) { drawDead(); PEEK.draw(); }
+  else if (game.state === 'won') { drawWon(); PEEK.draw(); REC.draw(); }
+  else if (!alive) { drawDead(); PEEK.draw(); REC.draw(); }
   if (paused && !SHOW) {
     ctx.fillStyle = 'rgba(11,14,19,' + (SMALL.on && !autoPaused ? 0.86 : 0.55) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#cfd8e3'; ctx.font = '600 28px ' + FONT;
@@ -3793,6 +3826,7 @@ for (const p of PARAMS) {
   inputs[p.k] = { inp, val, p };
 }
 CTL.start(); // the keys and the mouse of a PC, see controls.js
+REC.listen();
 updateDerived(); syncMenu();
 function togglePanel() {
   panel.classList.toggle('closed');
