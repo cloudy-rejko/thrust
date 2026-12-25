@@ -548,7 +548,7 @@ function laneRim(c, off) { // with the ship: a bright stroke along either side w
 // The front breaks a cone SLEDGE.reach deep at once. From then on the wall stands before the bow, SLEDGE.lead ahead of it in the middle and less at its
 // sides, and does to all it meets, SLEDGE.wall to either side of the flight, what the front did. One shot, front, wall and hull (SHOT.charge): it breaks one part
 // of a boss, and what does not die of it takes the blow once a charge (SLEDGED). drag: how much of the ordinary drag is left, so that the ship comes out fast.
-const SLEDGE = { t: 0.9, speed: 1300, drag: 1 / 3, reach: 420, half: 40 * Math.PI / 180, wall: 175, lead: 120, back: 40, heavy: 600 }, SLEDGED = new Set(), SLEDGE_DIE = { hound: 1, magpie: 1, pike: 1 };
+const SLEDGE = { t: 0.76, speed: 1300, drag: 1 / 3, reach: 420, half: 40 * Math.PI / 180, wall: 175, lead: 120, back: 40, heavy: 600 }, SLEDGED = new Set(), SLEDGE_DIE = { hound: 1, magpie: 1, pike: 1 };
 const SHOCK_KILL = { hound: 1, magpie: 1, pike: 1, burr: 1, sentry: 1, courier: 1, anchor: 1, threader: 1, harker: 1, limpet: 1, stiller: 1 }; // what the shock front destroys outright, armour or not. Everything else takes SLEDGE.heavy, or loses a part of itself: see hurt() of each
 const FORK_FOES = Object.assign({ drum: 1, bollard: 1, vault: 1 }, SHOCK_KILL); // what a fork of the Trident touches: every machine but the bosses
 let fronts = []; // shock fronts still on screen: { x, y, a, age, life, id }
