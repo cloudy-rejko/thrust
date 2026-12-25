@@ -573,6 +573,19 @@
       ctx.strokeStyle = 'rgba(255,150,165,0.55)'; ctx.lineWidth = 2; ctx.setLineDash([10, 12]); ctx.beginPath(); ctx.moveTo(Math.cos(w) * 40, Math.sin(w) * 40); ctx.lineTo(Math.cos(w) * d.len * 0.94, Math.sin(w) * d.len * 0.94); ctx.stroke(); ctx.setLineDash([]); // where it ends
       ctx.lineWidth = 5; for (const r of [230, 400, 570]) for (let i = 0; i < 4; i++) { const q = (i / 4 + env.t * 0.9) % 1, a = q * w, al = Math.sin(q * Math.PI) * 0.8, z = 13 / r; ctx.strokeStyle = 'rgba(255,176,186,' + al.toFixed(3) + ')'; ctx.beginPath(); ctx.moveTo(Math.cos(a - z) * (r - 11), Math.sin(a - z) * (r - 11)); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); ctx.lineTo(Math.cos(a - z) * (r + 11), Math.sin(a - z) * (r + 11)); ctx.stroke(); } // arrows that run the way it will go
     },
+    // The shield round it. d: { x, y, r, left (seconds, more than all while it is still closing behind a Blast), all, age, hit 0..1 (something meets it), open 0..1 (it has just come down) }
+    // Violet glass with a clock round it: one bar for each second, they burn down one after the other, and the last one blinks.
+    scramWard(ctx, d, env) {
+      const V = '168,120,255', up = clamp01(d.age / 0.16), R = d.r * (d.open ? 1 + 0.5 * d.open : 1.25 - 0.25 * up), shut = d.left > d.all, a = d.open ? 1 - d.open : up; ctx.translate(d.x, d.y);
+      const g = ctx.createRadialGradient(0, 0, R * 0.35, 0, 0, R); g.addColorStop(0, 'rgba(' + V + ',0)'); g.addColorStop(0.72, 'rgba(' + V + ',' + ((0.14 + 0.2 * d.hit) * a).toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + V + ',' + ((0.5 + 0.35 * d.hit) * a).toFixed(3) + ')'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+      ctx.lineCap = 'butt'; ctx.globalAlpha = a; for (const [w, c] of [[7, 'rgba(12,6,26,0.75)'], [3.5, d.hit > 0.05 ? '#ffffff' : '#b896ff']]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke(); }
+      if (d.open) return; ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(214,196,255,0.4)'; ctx.beginPath(); for (let i = 0; i < 6; i++) { const q = i / 6 * TAU + env.t * 0.35; ctx.moveTo(Math.cos(q) * R * 0.74, Math.sin(q) * R * 0.74); ctx.lineTo(Math.cos(q) * R, Math.sin(q) * R); const p = q + TAU / 6; ctx.moveTo(Math.cos(q) * R * 0.74, Math.sin(q) * R * 0.74); ctx.lineTo(Math.cos(p) * R * 0.74, Math.sin(p) * R * 0.74); } ctx.stroke(); // plates of glass, turning slowly
+      if (d.hit > 0.05) env.glow('226,208,255', 0, 0, R * 2.2, 0.3 * d.hit); ctx.globalCompositeOperation = 'source-over';
+      const n = Math.round(d.all), q = R + 13, last = d.left < 1, on = shut ? 0.45 + 0.4 * Math.sin(env.t * 30) : last ? 0.55 + 0.45 * Math.cos(d.left * TAU * 4) : 1, gap = 0.07;
+      for (let i = 0; i < n; i++) { const from = -TAU / 4 + i / n * TAU + gap, room = TAU / n - 2 * gap, k = clamp01(Math.min(d.left, d.all) * n / d.all - (n - 1 - i)); // the first bar at the top goes first, clockwise
+        ctx.strokeStyle = 'rgba(12,6,26,0.8)'; ctx.lineWidth = 11; ctx.beginPath(); ctx.arc(0, 0, q, from - 0.03, from + room + 0.03); ctx.stroke(); ctx.strokeStyle = 'rgba(184,150,255,0.28)'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(0, 0, q, from, from + room); ctx.stroke();
+        if (k > 0) { ctx.globalAlpha = a * on; ctx.strokeStyle = last ? '#ffffff' : '#d9c6ff'; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(0, 0, q, from + room * (1 - k), from + room); ctx.stroke(); ctx.globalAlpha = a; } }
+    },
     // The beam. d: { x, y, ux, uy, len, k 0..1 through the burn, stopped (something is in the way) }
     scramBeam(ctx, d, env) {
       const k = clamp01(d.k), on = Math.min(1, k * 14) * Math.min(1, (1 - k) * 9), fl = 0.86 + 0.14 * Math.sin(env.t * 71) * Math.sin(env.t * 43), L = d.len; ctx.translate(d.x, d.y); ctx.rotate(Math.atan2(d.uy, d.ux)); ctx.globalCompositeOperation = 'lighter';

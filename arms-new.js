@@ -297,17 +297,17 @@ function lineAlong(ox, oy, ca, sa, len, half, x, y, r) {
   return null;
 }
 function fireForks(ox, oy, seen) { // returns [rocks, machines] they broke
-  const len = cv('trident'), half = forkHalf(), a0 = ship.a, was = [BLOW.ca, BLOW.sa]; let n = 0, kills = 0;
-  const lines = [-1, 1].map(s => { const ca = Math.cos(a0 + s * FORK.angle), sa = Math.sin(a0 + s * FORK.angle); return { ca, sa, hits: [], rocks: [], foes: [] }; });
+  const most = cv('trident'), half = forkHalf(), a0 = ship.a, was = [BLOW.ca, BLOW.sa]; let n = 0, kills = 0;
+  const lines = [-1, 1].map(s => { const ca = Math.cos(a0 + s * FORK.angle), sa = Math.sin(a0 + s * FORK.angle); return { ca, sa, len: wardStop(ox, oy, ca, sa, most, half), hits: [], rocks: [], foes: [] }; });
   for (const q of lines) { // first what each fork will hit, then the hits: a broken rock leaves pieces that are not the other fork's business
-    const take = (o, r, list) => { if (seen.has(o)) return; const al = lineAlong(ox, oy, q.ca, q.sa, len, half, o.x, o.y, r); if (al === null) return; seen.add(o); list.push(o); if (al > 0 && al < len) q.hits.push({ x: ox + q.ca * al, y: oy + q.sa * al }); };
+    const take = (o, r, list) => { if (seen.has(o)) return; const al = lineAlong(ox, oy, q.ca, q.sa, q.len, half, o.x, o.y, r); if (al === null) return; seen.add(o); list.push(o); if (al > 0 && al < q.len) q.hits.push({ x: ox + q.ca * al, y: oy + q.sa * al }); };
     for (const r of rocks) if (!r.lode) take(r, r.hitR, q.rocks);
     for (const e of enemies) if (FORK_FOES[e.kind] && e.state !== 'wait') take(e, e.r, q.foes);
   }
   for (const q of lines) {
     BLOW.ca = q.ca; BLOW.sa = q.sa; n += pulverise(q.rocks, 'lance', q.ca, q.sa);
     for (const e of q.foes) if (enemies.includes(e) && damageEnemy(e, LANCE_DMG * might(), 'lance')) kills++;
-    lances.push({ x0: ox, y0: oy, x1: ox + q.ca * len, y1: oy + q.sa * len, age: 0, life: 0.38, hits: q.hits, w: half, fork: true });
+    lances.push({ x0: ox, y0: oy, x1: ox + q.ca * q.len, y1: oy + q.sa * q.len, age: 0, life: 0.38, hits: q.hits, w: half, fork: true });
   }
   [BLOW.ca, BLOW.sa] = was; return [n, kills];
 }
@@ -499,8 +499,8 @@ function botBrake(objs) { // the bot turns its flight when what lies ahead of th
 const LANE = { thrust: 1.5, push: 1, steady: 2, draw: 3, pull: 460, bit: 50, near: 60, out: 0.5, rgb: '255,120,214' }; // push, steady, draw: the rarity from which it adds thrust, has no recoil, and brings the ore. bit: it goes in pieces this long
 let lanes = []; // { x, y, ca, sa, len, t, dur, cut, id, rams, s }. x, y: its near end. cut: the pieces that are gone
 const laneRank = () => up('lane') ? best(ranksOf('lane')) : -1;
-function laneOpen(ca, sa) { // the Lance has just gone off from the ship
-  const len = LANCE_LEN + 66, x = ship.x - ca * 40, y = ship.y - sa * 40; lanes.push({ x: mod(x, WORLD_W), y: mod(y, WORLD_H), ca, sa, len, t: 0, dur: cv('lane'), cut: new Uint8Array(Math.ceil(len / LANE.bit)), id: stepCount, rams: 0, s: 0 });
+function laneOpen(ca, sa, far = LANCE_LEN) { // the Lance has just gone off from the ship. far: how far it got
+  const len = far + 66, x = ship.x - ca * 40, y = ship.y - sa * 40; lanes.push({ x: mod(x, WORLD_W), y: mod(y, WORLD_H), ca, sa, len, t: 0, dur: cv('lane'), cut: new Uint8Array(Math.ceil(len / LANE.bit)), id: stepCount, rams: 0, s: 0 });
   laneCuts(); showHint('lane');
 }
 function laneAt(x, y) { // the open lane this place is in, or null

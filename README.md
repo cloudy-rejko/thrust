@@ -25,7 +25,7 @@ The ship turns to the mouse, the engine pushes along the nose.
 
 | Mouse or key | Action |
 |---|---|
-| Mouse | The ship turns to the cursor. A / D or Left / Right turn it too, until the mouse moves again |
+| Mouse | The ship turns to the cursor, which stays inside the game while you fly (Esc frees it and pauses). A / D or Left / Right turn it too, until the mouse moves again |
 | W, Up or Space | Thrust |
 | Left button | Laser |
 | Right button, or X | Blast |

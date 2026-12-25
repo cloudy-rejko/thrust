@@ -147,7 +147,7 @@ const chokeLong = () => up('choke') ? cv('choke') / CHOKE.was : 1, chokeRocks = 
 function pelletOn(s, r) { if (!(s.through > 0)) return false; s.through--; s.dmg *= CHOKE.keep; (s.past = s.past || []).push(r.id); return true; } // does this pellet fly on after rock r?
 // Two Ends: the Lance fires out of the tail too, as wide as ahead. To rocks and ordinary machines the same; never on a boss (FORK_FOES), and never with Trident.
 function fireBack(ox, oy, seen) { // returns what it broke
-  const len = cv('ends'), a = ship.a + Math.PI, ca = Math.cos(a), sa = Math.sin(a), x0 = ox + ca * 52, y0 = oy + sa * 52, was = [BLOW.ca, BLOW.sa], hits = []; let n = 0;
+  const a = ship.a + Math.PI, ca = Math.cos(a), sa = Math.sin(a), x0 = ox + ca * 52, y0 = oy + sa * 52, len = wardStop(x0, y0, ca, sa, cv('ends'), LANCE_W), was = [BLOW.ca, BLOW.sa], hits = []; let n = 0;
   const on = (o, r) => { if (seen.has(o)) return false; const al = lineAlong(x0, y0, ca, sa, len, LANCE_W, o.x, o.y, r); if (al === null) return false; seen.add(o); if (al > 0 && al < len) hits.push({ x: x0 + ca * al, y: y0 + sa * al }); return true; };
   const list = rocks.filter(r => !r.lode && on(r, r.hitR)), foes = enemies.filter(e => FORK_FOES[e.kind] && e.state !== 'wait' && on(e, e.r)); BLOW.ca = ca; BLOW.sa = sa;
   n += pulverise(list, 'lance', ca, sa); for (const e of foes) if (enemies.includes(e) && damageEnemy(e, LANCE_DMG * might(), 'lance')) n++;
@@ -159,9 +159,9 @@ function backSight(c) {
 }
 // Fault Line: the rocks beside the line of a Lance crack and stay soft, as after Hot Rubble: fly through them. Never with Open Lane. Not powder, not what a Cairn holds.
 const FAULT = { t: [3, 3, 4, 5], rgb: '255,170,225' };
-function faultOpen(ox, oy, ca, sa) { // after the shot itself
-  let n = 0; const t = FAULT.t[best(ranksOf('fault'))]; for (const r of rocks) { if (r.held || r.lode || r.material === 'volatile' || lineAlong(ox, oy, ca, sa, LANCE_LEN, LANCE_W + cv('fault'), r.x, r.y, r.hitR) === null) continue; r.soft = Math.max(r.soft || 0, t); n++; }
-  for (let i = 0; i < 34; i++) { const s = i % 2 ? 1 : -1, d = rnd(60, LANCE_LEN), o = s * (LANCE_W + rnd(0, cv('fault'))); particles.push({ x: mod(ox + ca * d - sa * o, WORLD_W), y: mod(oy + sa * d + ca * o, WORLD_H), vx: -sa * s * rnd(30, 160), vy: ca * s * rnd(30, 160), age: 0, life: rnd(0.4, 0.9), color: i % 3 ? '#ffaae1' : '#fff1fa', size: rnd(3, 8), spin: rnd(-9, 9) }); }
+function faultOpen(ox, oy, ca, sa, far = LANCE_LEN) { // after the shot itself. far: how far it got
+  let n = 0; const t = FAULT.t[best(ranksOf('fault'))]; for (const r of rocks) { if (r.held || r.lode || r.material === 'volatile' || lineAlong(ox, oy, ca, sa, far, LANCE_W + cv('fault'), r.x, r.y, r.hitR) === null) continue; r.soft = Math.max(r.soft || 0, t); n++; }
+  for (let i = 0; i < 34; i++) { const s = i % 2 ? 1 : -1, d = rnd(Math.min(60, far), far), o = s * (LANCE_W + rnd(0, cv('fault'))); particles.push({ x: mod(ox + ca * d - sa * o, WORLD_W), y: mod(oy + sa * d + ca * o, WORLD_H), vx: -sa * s * rnd(30, 160), vy: ca * s * rnd(30, 160), age: 0, life: rnd(0.4, 0.9), color: i % 3 ? '#ffaae1' : '#fff1fa', size: rnd(3, 8), spin: rnd(-9, 9) }); }
   if (n) { sfx('fault'); showHint('fault'); } logEvent({ k: 'fault', n });
 }
 // Second Swing: where the charge of a Sledge ends, by itself or on something solid, its front strikes once more, all round the ship: what stood beside the wall, and what the ship would fly into. The same shot, so one part of a boss for all of it. Never with Long Haul.

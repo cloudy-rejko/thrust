@@ -181,6 +181,7 @@ window.addEventListener('load', () => { try { if (window.__thrust) sessionStorag
 <script src="ship-hooks.js"></script>
 <script src="ship-anvil.js"></script>
 <script src="controls.js"></script>
+<script src="peek.js"></script>
 <script src="skin.js"></script>
 <script src="skin-heat.js"></script>
 <script>
@@ -539,8 +540,9 @@ canvas.addEventListener('pointerdown', e => {
   if (autoPaused) setPaused(false); // a touch wakes the game from an automatic pause
   if (paused) return;
   if (e.pointerType === 'touch') touchUI = true;
+  if (PEEK.press(e)) { e.preventDefault(); return; } // on the last screens: the sign of a card, see peek.js
   if (game.title) { setBot('off'); startRun(); e.preventDefault(); return; }
-  if (game.state === 'pick') { if (BOT.on) setBot('off'); const pk = game.pick, i = pickAt(e.clientX, e.clientY); pk.down = i >= 0 && i === pk.sel && pk.armed ? i : -1; if (i >= 0 && pk.t >= 0.7) { pk.sel = i; pk.armed = true; } e.preventDefault(); return; }
+  if (game.state === 'pick') { if (BOT.on) setBot('off'); const pk = game.pick, i = pickAt(...CTL.at(e)); pk.down = i >= 0 && i === pk.sel && pk.armed ? i : -1; if (i >= 0 && pk.t >= 0.7) { pk.sel = i; pk.armed = true; } e.preventDefault(); return; }
   if (game.state === 'won') { if (BOT.on) setBot('off'); continueRun(); e.preventDefault(); return; }
   if (BOT.on) { setBot('off'); e.preventDefault(); return; } // a touch takes over from the bot
   LOG.ptr = e.pointerType || 'mouse';
@@ -564,7 +566,7 @@ canvas.addEventListener('pointermove', e => {
   if (stick && e.pointerId === stick.id) { stick.x = e.clientX; stick.y = e.clientY; }
 });
 function endPointer(e) {
-  if (game.state === 'pick' && game.pick && e.type === 'pointerup') { const i = pickAt(e.clientX, e.clientY); if (i >= 0 && i === game.pick.down) choosePick(i); game.pick.down = -1; }
+  if (game.state === 'pick' && game.pick && e.type === 'pointerup') { const i = pickAt(...CTL.at(e)); if (i >= 0 && i === game.pick.down) choosePick(i); game.pick.down = -1; }
   if (stick && e.pointerId === stick.id) stick = null;
   for (const k in btnPtr) if (btnPtr[k] === e.pointerId) btnPtr[k] = null;
 }
@@ -695,7 +697,7 @@ const TEST_RUN = /[?&]norec\b/.test(location.search) || BENCH_N > 0 || !!SHOW; /
 // a published copy for instance, the game records nothing and sends nothing.
 const AT_HOME = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|[^.]+\.local)$/.test(location.hostname);
 const NO_REC = TEST_RUN || !AT_HOME;
-const SHOW_FPS = AT_HOME || /[?&]fps\b/.test(location.search); // the frame rate read-out: at home always, on the public page only with ?fps
+const FPS_FINE = 59, fpsCol = () => fps >= FPS_FINE ? '#7fd18b' : '#e6c34a'; // the frame rate read-out under the score, for everybody: green at 60 and up, yellow below. 59: a screen of 60 often measures as 59
 if (SHOW) document.body.classList.add('show'); // used by automated tests so they leave no recordings
 const held = [];   // events from idle pieces that were not sent
 const unsent = []; // pieces that failed to send are tried again with the next one
@@ -1287,19 +1289,19 @@ function blastPulse(x, y, radius, damage, tag) {
 const LANCE_LEN = 1300, LANCE_DMG = 900, LANCE_W = 70; // half the width of the path it clears
 function fireLance(ca, sa) {
   const ox = ship.x + ca * 26, oy = ship.y + sa * 26; let kills = 0;
-  const along = (x, y, r) => lineAlong(ox, oy, ca, sa, LANCE_LEN, LANCE_W, x, y, r); // see arms-new.js, with the forks of the Trident card
+  const len = wardStop(ox, oy, ca, sa, LANCE_LEN, LANCE_W), along = (x, y, r) => lineAlong(ox, oy, ca, sa, len, LANCE_W, x, y, r); // see arms-new.js, with the forks of the Trident card. A Scrambler's shield stops it
   const inLine = (x, y, r) => along(x, y, r) !== null;
-  const hits = [], mark = o => { const al = along(o.x, o.y, o.hitR || o.r || 0); if (al > 0 && al < LANCE_LEN) hits.push({ x: ox + ca * al, y: oy + sa * al }); };
+  const hits = [], mark = o => { const al = along(o.x, o.y, o.hitR || o.r || 0); if (al > 0 && al < len) hits.push({ x: ox + ca * al, y: oy + sa * al }); };
   sfx('lance'); if (up('trident')) sfx('forks'); // before the rocks go, so their noise cannot crowd it out
   BLOW.ca = ca; BLOW.sa = sa; const path = rocks.filter(r => inLine(r.x, r.y, r.hitR)); path.forEach(mark);
   const seen = up('trident') || up('ends') ? new Set(path) : null; let forks = null; // what this shot has hit already
   kills += pulverise(path, 'lance', ca, sa); // with the pieces, and their pieces: nothing in the path is left but ore. See arms-new.js
-  for (const e of enemies.slice()) if (inLine(e.x, e.y, e.r)) { mark(e); if (seen) seen.add(e); if (damageEnemy(e, LANCE_DMG * might(), 'lance')) kills++; }
-  lances.push({ x0: ox, y0: oy, x1: ox + ca * LANCE_LEN, y1: oy + sa * LANCE_LEN, age: 0, life: 0.38, hits, w: LANCE_W });
+  for (const e of enemies.slice()) if (inLine(e.x, e.y, e.r + (e.skin || 0))) { mark(e); if (seen) seen.add(e); if (damageEnemy(e, LANCE_DMG * might(), 'lance')) kills++; }
+  lances.push({ x0: ox, y0: oy, x1: ox + ca * len, y1: oy + sa * len, age: 0, life: 0.38, hits, w: LANCE_W });
   if (up('trident')) { forks = fireForks(ox, oy, seen); kills += forks[0] + forks[1]; }
   if (up('ends')) { const n = fireBack(ox, oy, seen); kills += n; logEvent({ k: 'ends', kills: n }); } // Two Ends
-  if (up('fault')) faultOpen(ox, oy, ca, sa); // Fault Line
-  if (up('lane')) laneOpen(ca, sa); // Open Lane, before the recoil moves the ship
+  if (up('fault')) faultOpen(ox, oy, ca, sa, len); // Fault Line
+  if (up('lane')) laneOpen(ca, sa, len); // Open Lane, before the recoil moves the ship
   const kick = lanceKick(); ship.vx -= ca * kick; ship.vy -= sa * kick; game.shake = Math.max(game.shake || 0, 0.16); game.flash = { t: 0.1, rgb: '255,170,235', a: 0.12 };
   logEvent(Object.assign({ k: 'alt', type: 'lance', kills, left: firedLeft, slot: firedBy }, forks ? { forks: forks[0] + forks[1] } : {})); // forks: how many of the kills were theirs
 }
@@ -2179,7 +2181,7 @@ function step(dt) {
       const dx = wrapDelta(e.x - ox, WORLD_W), dy0 = wrapDelta(e.y - oy, WORLD_H);
       for (let c = 0; c < copies; c++) {
         const dy = c ? dy0 - Math.sign(dy0) * WORLD_H : dy0, along = dx * ca + dy * sa, off = Math.abs(dx * sa - dy * ca);
-        const rr = e.r + (e.kind === 'hound' ? Math.max(0, along) * 0.05 : 0); // a little aim help on Hounds, more with distance
+        const rr = e.r + (e.skin || 0) + (e.kind === 'hound' ? Math.max(0, along) * 0.05 : 0); // a little aim help on Hounds, more with distance
         if (off >= rr + wide || along + rr <= 0) continue;
         const w = Math.min(off, rr), near = Math.max(0, along - Math.sqrt(rr * rr - w * w));
         if (near >= reach) continue;
@@ -2336,7 +2338,7 @@ function step(dt) {
       }
     }
     if (!gone) for (const e of enemies) { // the shell goes off on enemies too
-      if (FOES[e.kind] && FOES[e.kind].touch ? FOES[e.kind].touch(e, s.x, s.y, 10) : Math.hypot(wrapDelta(s.x - e.x, WORLD_W), wrapDelta(s.y - e.y, WORLD_H)) < e.r + 10) {
+      if (FOES[e.kind] && FOES[e.kind].touch ? FOES[e.kind].touch(e, s.x, s.y, 10) : Math.hypot(wrapDelta(s.x - e.x, WORLD_W), wrapDelta(s.y - e.y, WORLD_H)) < e.r + 10 + (e.skin && !(s.shot && s.shot === e.wardOf.shot) ? e.skin : 0)) { // skin: how far a shield stands off the hull, see the Scrambler
         if (s.kind !== 'pellet') detonate(s.x, s.y);
         else if (e.kind === 'sentry' && e.state !== 'vent' && Math.abs(wrapAngle(Math.atan2(s.y - e.y, s.x - e.x) - e.a)) < rad(45)) e.block = 0.2; // its shield eats pellets
         else if (e.kind === 'anchor' || e.kind === 'courier' || (FOES[e.kind] && FOES[e.kind].pellet && FOES[e.kind].pellet(e, s))) e.block = 0.2; // so does armour
@@ -3032,13 +3034,7 @@ function draw() {
     // scoop range: a faint ring that widens with speed
     ctx.strokeStyle = 'rgba(255,214,120,' + (GEAR.slide > 0 ? 0.75 : game.chainN > 0 ? 0.30 : 0.09) + ')'; ctx.lineWidth = GEAR.slide > 0 ? 3 : 1.5; ctx.setLineDash([6, 10]);
     ctx.beginPath(); ship.scoopD = (ship.scoopD || ship.scoop || 0) + ((ship.scoop || P.scoopBase) - (ship.scoopD || ship.scoop || 0)) * 0.25; ctx.arc(ship.x, ship.y, ship.scoopD || P.scoopBase, 0, 6.2832); if (SHIPS.on) SHIPS.scoop(ctx, ship.scoopD || P.scoopBase); else ctx.stroke(); ctx.setLineDash([]);
-    if (game.mult > 1 && !skin('mult', ship.x + (lowCue() ? 96 : 0), ship.y + (lowCue() ? 34 : SHIPS.on ? 106 : 62))) { // chain multiplier beside the ship, fading as its time runs out
-      ctx.globalAlpha = 0.35 + 0.65 * Math.max(0, game.chainT / P.chainTime);
-      ctx.fillStyle = '#ffd678'; ctx.font = '700 30px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('×' + game.mult, ship.x + (lowCue() ? 96 : 0), ship.y + (lowCue() ? 34 : SHIPS.on ? 106 : 62)); // it makes room for an arc under the ship
-      if (up('ballast')) { ctx.fillStyle = COL.shield; ctx.font = '700 14px ' + FONT; ctx.fillText(tr('hud.ballast', { n: Math.round(100 * chainEase()) }), ship.x, ship.y + (SHIPS.on ? 130 : 86)); } // Ballast
-      ctx.globalAlpha = 1; ctx.textAlign = 'left';
-    }
+    // the chain multiplier is in the corner by the score now, see drawHud: the owner did not want it next to the ship
 
     // ship
     if (SHIPS.on) SHIPS.draw(ctx); else {
@@ -3214,10 +3210,11 @@ function draw() {
     ctx.fillStyle = '#ffb454'; ctx.fillRect(W / 2 - tw / 2, y - 19 - more, 3, 38 + more);
     ctx.fillStyle = '#f2e6d2'; lines.forEach((l, i) => ctx.fillText(l, W / 2 + 2, y - more + 24 * i)); ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
+  if (!PEEK.up()) PEEK.off();
   if (game.title) drawTitle();
   else if (game.state === 'pick') drawPick();
-  else if (game.state === 'won') drawWon();
-  else if (!alive) drawDead();
+  else if (game.state === 'won') { drawWon(); PEEK.draw(); }
+  else if (!alive) { drawDead(); PEEK.draw(); }
   if (paused && !SHOW) {
     ctx.fillStyle = 'rgba(11,14,19,' + (SMALL.on && !autoPaused ? 0.86 : 0.55) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#cfd8e3'; ctx.font = '600 28px ' + FONT;
@@ -3358,6 +3355,7 @@ const ownedTwo = () => UPGRADES.filter(u => up(u.id) > 0).length > 20 ? 33 : 0; 
 function ownedRow(cx, y, z, alpha) { // the upgrades this ship carries, as small icons with rank dots
   const own = UPGRADES.filter(u => up(u.id) > 0); if (!own.length) return;
   const gap = z + 8, per = own.length > 20 ? Math.ceil(own.length / 2) : own.length; let x = cx - (per - 1) * gap / 2, k = 0; // two rows when there are many
+  PEEK.lay = { ids: own.map(u => u.id), cx, y, z, gap, per, rows: own.length > per ? 2 : 1 };
   ctx.globalAlpha = alpha;
   for (const u of own) { if (k++ === per) { x = cx - (own.length - per - 1) * gap / 2; y += z + 11; }
     const g = ranksOf(u.id); upIcon(u.id, x, y, z, RARITY[Math.max(...g)].col);
@@ -3545,7 +3543,6 @@ function drawHud(UW, UH, speed) {
     ctx.fillStyle = col; ctx.font = (on ? '700 11px ' : '600 10px ') + FONT; ctx.fillText(text, x, 91.5); x += ctx.measureText(text).width + 16; } }
   const low = !touchUI && ship.rack.length ? 30 : 0; if (low) drawRackKeys(ctx, 14, 116);
   ctx.fillStyle = 'rgba(143,163,184,0.6)'; ctx.font = '10px ' + FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  if (SHOW_FPS) { ctx.save(); ctx.font = '700 10px ' + FONT; ctx.fillStyle = fps < 57 ? '#e0584a' : fps >= fpsTop * 0.95 ? '#7fd18b' : '#e6c34a'; ctx.fillText(tr('hud.fps', { n: fps }), 14, 110 + low); ctx.restore(); } // green: at the screen's own rate, yellow: below it, red: below 60
   if (DEV && !paused && LOG.ok !== null) { ctx.fillStyle = LOG.ok ? '#7fd18b' : '#c98a5a'; ctx.beginPath(); ctx.arc(58, 110 + low, 3, 0, 6.2832); ctx.fill(); ctx.fillStyle = 'rgba(143,163,184,0.6)'; ctx.fillText(tr(LOG.ok ? 'hud.rec' : 'hud.norec'), 65, 110 + low); }
 
   // centre: the wave and its quota
@@ -3582,6 +3579,9 @@ function drawHud(UW, UH, speed) {
   ctx.fillText(num(game.score), UW - 14, 76);
   ctx.fillStyle = COL.dim; ctx.font = '600 10px ' + FONT;
   ctx.fillText(tr('hud.best', { n: num(game.best) }), UW - 14, 92);
+  if (game.mult > 1) { ctx.globalAlpha = 0.35 + 0.65 * Math.max(0, game.chainT / P.chainTime); ctx.fillStyle = '#ffd678'; ctx.font = '700 18px ' + FONT; const t = '×' + game.mult, far = DEV || SMALL.on; ctx.fillText(t, UW - 14, far ? 126 : 28); // the chain multiplier, fading as its time runs out: in the corner right of the pause button, or under the score where that corner is taken
+    if (up('ballast')) { const w = ctx.measureText(t).width; ctx.fillStyle = COL.shield; ctx.font = '700 10px ' + FONT; const x = far ? UW - 14 - w - 10 : UW - 14 - ctx.measureText(tr('hud.best', { n: num(game.best) })).width - 12; ctx.fillText(tr('hud.ballast', { n: Math.round(100 * chainEase()) }), x, far ? 125 : 92); } ctx.globalAlpha = 1; } // Ballast
+  ctx.fillStyle = fpsCol(); ctx.font = '600 8px ' + FONT; ctx.fillText(tr('hud.fps', { n: fps }), UW - 14, 104);
   ctx.textAlign = 'left';
 }
 function drawTitle() {
@@ -3617,6 +3617,32 @@ function wrapText(text, x, y, maxW, lh, room) { // room: how high all lines toge
   for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y + n++ * lh); line = w; } else line = t; }
   ctx.fillText(line, x, y + n * lh);
 }
+function plainCard(u, b, o) { // one card of the plain look. o: y and a (where it is and how clear, while the screen opens), t (seconds, for what glows), ranks (what is fitted of it), still (nothing blinks: it is not on offer any more), sel, got, gone
+  const { y, sel, got, gone } = o;
+  const q = u.q || 0, R = RARITY[q], cx = b.x + b.w / 2, short = b.h < 260, iz = Math.min(b.w * 0.4, b.h * (short ? 0.19 : 0.27)), fs = Math.min(1, b.w / 260), al = o.a * (gone ? 0.25 : 1);
+  ctx.globalAlpha = al;
+  if (q && !gone) { // rare and better: light behind the card, more of it the better the card
+    ctx.save(); ctx.shadowColor = 'rgba(' + R.rgb + ',' + [0, 0.55, 0.75, 1][q] + ')'; ctx.shadowBlur = [0, 18, 28, 44 + 8 * Math.sin(o.t * 3)][q]; ctx.fillStyle = '#141a24'; ctx.fillRect(b.x, y, b.w, b.h); if (q === 3) ctx.fillRect(b.x, y, b.w, b.h); ctx.restore();
+  }
+  ctx.fillStyle = got ? 'rgba(52,62,80,0.98)' : 'rgba(20,26,36,0.98)'; ctx.fillRect(b.x, y, b.w, b.h);
+  if (q) { const g = ctx.createLinearGradient(0, y, 0, y + b.h * 0.5); g.addColorStop(0, 'rgba(' + R.rgb + ',' + [0, 0.16, 0.22, 0.30][q] + ')'); g.addColorStop(1, 'rgba(' + R.rgb + ',0)'); ctx.fillStyle = g; ctx.fillRect(b.x, y, b.w, b.h * 0.5); }
+  ctx.lineWidth = q ? 2.5 : 1.5; ctx.strokeStyle = q ? R.col : '#4a586c'; ctx.strokeRect(b.x + 0.5, y + 0.5, b.w, b.h);
+  if (sel || got) { ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeRect(b.x - 6, y - 6, b.w + 12, b.h + 12); } // the one that is chosen: a white frame outside the card's own
+  ctx.fillStyle = q ? R.col : '#93a3b8'; ctx.font = '700 ' + Math.round(12 * fs + 1) + 'px ' + FONT; const low = short && u.was >= 0; spaced(u.of ? tr('pick.step').toUpperCase() : low ? tr('pick.upgrade.short', { to: tr('rarity.' + R.name + '.to').toUpperCase() }) : tr('rarity.' + R.name).toUpperCase(), cx, y + 20, low ? 1.5 : 3, b.w - 16); // a low screen has no room for a line of its own
+  upIcon(u.id, cx, y + b.h * 0.235, iz, q ? R.col : '#ffd9a0');
+  ctx.fillStyle = '#eef3f9'; ctx.font = '700 ' + Math.round(Math.min(22, b.w * 0.085)) + 'px ' + FONT; fitType(u.name, b.w - 16); ctx.fillText(u.name, cx, y + b.h * 0.445);
+  if (u.way && !short) { ctx.fillStyle = R.col; ctx.font = '600 ' + Math.round(Math.min(14, b.w * 0.055)) + 'px ' + FONT; fitType(tr('pick.fork'), b.w - 16); ctx.fillText(tr('pick.fork'), cx, y + b.h * 0.445 + Math.min(22, b.w * 0.085)); }
+  if (u.was >= 0 && !low) { ctx.fillStyle = R.col; ctx.font = '600 ' + Math.round(Math.min(14, b.w * 0.055)) + 'px ' + FONT; const step = tr('pick.upgrade', { from: tr('rarity.' + RARITY[u.was].name + '.from'), to: tr('rarity.' + R.name + '.to') }); fitType(step, b.w - 16); ctx.fillText(step, cx, y + b.h * 0.445 + Math.min(22, b.w * 0.085)); }
+  ctx.fillStyle = '#b9c6d6'; ctx.font = Math.round(Math.min(16, b.w * 0.062)) + 'px ' + FONT; wrapText(u.text, cx, y + b.h * 0.59, b.w - 32, Math.min(21, b.w * 0.08), b.h * 0.175);
+  ctx.fillStyle = '#ffd9a0'; ctx.font = Math.round(Math.min(13.5, b.w * (short ? 0.046 : 0.052))) + 'px ' + FONT; wrapText(u.figures || '', cx, y + b.h * 0.745, b.w - (short ? 16 : 28), Math.min(18, b.w * (short ? 0.056 : 0.068)), b.h * 0.275 - (u.max > 1 ? 14 : 0)); // the figures: what the card changes, now and after
+  if (u.max > 1) { const g = o.ranks, hot = g.length < u.max ? g.length : g.indexOf(Math.min(...g)); // rank pips, each in the colour of its rarity: owned, the one on offer, the rest
+    for (let k = 0; k < u.max; k++) {
+      const px = cx - (u.max - 1) * 9 + k * 18, py = y + b.h - 14; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 6.2832);
+      if (k === hot && !o.still) { ctx.fillStyle = R.col; ctx.globalAlpha = al * (0.68 + 0.32 * Math.sin(o.t * 6)); ctx.fill(); ctx.globalAlpha = al; }
+      else if (k < g.length) { ctx.fillStyle = RARITY[g[k]].col; ctx.fill(); }
+      else { ctx.strokeStyle = '#506078'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    } }
+}
 function drawPick() {
   if (skin('pick')) return;
   const pk = game.pick, L = pickLayout(), top = (L[0] || { y: L[3].y - 70 }).y, open = clamp(pk.t / 0.3, 0, 1), ease = 1 - (1 - open) * (1 - open);
@@ -3628,30 +3654,7 @@ function drawPick() {
   if (!ready) { ctx.fillStyle = 'rgba(255,180,84,0.8)'; ctx.fillRect(W / 2 - 60, top - 11, 120 * (1 - pk.t / 0.7), 2); }
   for (let i = 0; i < pk.cards.length; i++) {
     const u = pk.cards[i], b = L[i], sel = pk.sel === i && ready && (pk.armed || !touchUI), got = pk.chosen === i, gone = pk.chosen >= 0 && !got;
-    const y = b.y + (1 - ease) * 40;
-    const q = u.q || 0, R = RARITY[q], cx = b.x + b.w / 2, short = b.h < 260, iz = Math.min(b.w * 0.4, b.h * (short ? 0.19 : 0.27)), fs = Math.min(1, b.w / 260), al = ease * (gone ? 0.25 : 1);
-    ctx.globalAlpha = al;
-    if (q && !gone) { // rare and better: light behind the card, more of it the better the card
-      ctx.save(); ctx.shadowColor = 'rgba(' + R.rgb + ',' + [0, 0.55, 0.75, 1][q] + ')'; ctx.shadowBlur = [0, 18, 28, 44 + 8 * Math.sin(pk.t * 3)][q]; ctx.fillStyle = '#141a24'; ctx.fillRect(b.x, y, b.w, b.h); if (q === 3) ctx.fillRect(b.x, y, b.w, b.h); ctx.restore();
-    }
-    ctx.fillStyle = got ? 'rgba(52,62,80,0.98)' : 'rgba(20,26,36,0.98)'; ctx.fillRect(b.x, y, b.w, b.h);
-    if (q) { const g = ctx.createLinearGradient(0, y, 0, y + b.h * 0.5); g.addColorStop(0, 'rgba(' + R.rgb + ',' + [0, 0.16, 0.22, 0.30][q] + ')'); g.addColorStop(1, 'rgba(' + R.rgb + ',0)'); ctx.fillStyle = g; ctx.fillRect(b.x, y, b.w, b.h * 0.5); }
-    ctx.lineWidth = q ? 2.5 : 1.5; ctx.strokeStyle = q ? R.col : '#4a586c'; ctx.strokeRect(b.x + 0.5, y + 0.5, b.w, b.h);
-    if (sel || got) { ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeRect(b.x - 6, y - 6, b.w + 12, b.h + 12); } // the one that is chosen: a white frame outside the card's own
-    ctx.fillStyle = q ? R.col : '#93a3b8'; ctx.font = '700 ' + Math.round(12 * fs + 1) + 'px ' + FONT; const low = short && u.was >= 0; spaced(u.of ? tr('pick.step').toUpperCase() : low ? tr('pick.upgrade.short', { to: tr('rarity.' + R.name + '.to').toUpperCase() }) : tr('rarity.' + R.name).toUpperCase(), cx, y + 20, low ? 1.5 : 3, b.w - 16); // a low screen has no room for a line of its own
-    upIcon(u.id, cx, y + b.h * 0.235, iz, q ? R.col : '#ffd9a0');
-    ctx.fillStyle = '#eef3f9'; ctx.font = '700 ' + Math.round(Math.min(22, b.w * 0.085)) + 'px ' + FONT; fitType(u.name, b.w - 16); ctx.fillText(u.name, cx, y + b.h * 0.445);
-    if (u.way && !short) { ctx.fillStyle = R.col; ctx.font = '600 ' + Math.round(Math.min(14, b.w * 0.055)) + 'px ' + FONT; fitType(tr('pick.fork'), b.w - 16); ctx.fillText(tr('pick.fork'), cx, y + b.h * 0.445 + Math.min(22, b.w * 0.085)); }
-    if (u.was >= 0 && !low) { ctx.fillStyle = R.col; ctx.font = '600 ' + Math.round(Math.min(14, b.w * 0.055)) + 'px ' + FONT; const step = tr('pick.upgrade', { from: tr('rarity.' + RARITY[u.was].name + '.from'), to: tr('rarity.' + R.name + '.to') }); fitType(step, b.w - 16); ctx.fillText(step, cx, y + b.h * 0.445 + Math.min(22, b.w * 0.085)); }
-    ctx.fillStyle = '#b9c6d6'; ctx.font = Math.round(Math.min(16, b.w * 0.062)) + 'px ' + FONT; wrapText(u.text, cx, y + b.h * 0.59, b.w - 32, Math.min(21, b.w * 0.08), b.h * 0.175);
-    ctx.fillStyle = '#ffd9a0'; ctx.font = Math.round(Math.min(13.5, b.w * (short ? 0.046 : 0.052))) + 'px ' + FONT; wrapText(u.figures || '', cx, y + b.h * 0.745, b.w - (short ? 16 : 28), Math.min(18, b.w * (short ? 0.056 : 0.068)), b.h * 0.275 - (u.max > 1 ? 14 : 0)); // the figures: what the card changes, now and after
-    if (u.max > 1) { const g = ranksOf(u.id), hot = g.length < u.max ? g.length : g.indexOf(Math.min(...g)); // rank pips, each in the colour of its rarity: owned, the one on offer, the rest
-      for (let k = 0; k < u.max; k++) {
-        const px = cx - (u.max - 1) * 9 + k * 18, py = y + b.h - 14; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 6.2832);
-        if (k === hot && pk.chosen < 0) { ctx.fillStyle = R.col; ctx.globalAlpha = al * (0.68 + 0.32 * Math.sin(pk.t * 6)); ctx.fill(); ctx.globalAlpha = al; }
-        else if (k < g.length) { ctx.fillStyle = RARITY[g[k]].col; ctx.fill(); }
-        else { ctx.strokeStyle = '#506078'; ctx.lineWidth = 1.5; ctx.stroke(); }
-      } }
+    plainCard(u, b, { y: b.y + (1 - ease) * 40, a: ease, t: pk.t, ranks: ranksOf(u.id), still: pk.chosen >= 0, sel, got, gone });
   }
   if (!pk.cards.length) { ctx.globalAlpha = ease; ctx.fillStyle = '#b9c6d6'; ctx.font = '17px ' + FONT; ctx.fillText(tr('pick.all'), W / 2, L[3].y - 40); }
   const b = L[3], sel = pk.sel === 3 && ready && (pk.armed || !touchUI), got = pk.chosen === 3;

@@ -473,10 +473,11 @@ FOES.drum = { no: 10, col: '#ffdc3c', rgb: '255,216,70', dot: 4, arrow: false, b
       else apart(e, r, r.hitR, r.hitR * r.hitR / (r.hitR * r.hitR + 9000));
     }
     for (const o of enemies.slice()) {
-      if (o === e || o.state === 'wait' || foeDist(e, o) > e.r + o.r) continue;
+      if (o === e || o.state === 'wait' || foeDist(e, o) > e.r + o.r + (o.skin || 0)) continue;
       if (o.kind === 'drum') { if (o.id > e.id) { const v = apart(e, o, o.r, 0.5); if (v > 60) sfx('drumHit', e.x, e.y, { v: clamp(v / 900, 0.2, 0.8) }); } }
       else if (o.kind === 'vault') vaultHit(o, e);
       else if (o.kind === 'kiln' || o.kind === 'bollard') { const v = apart(e, o, o.r, o.kind === 'kiln' ? 1 : 0.5); if (o.kind === 'bollard' && v >= BOLLARD.smash) killEnemy(o, 'drum'); }
+      else if (o.ward > 0) { if (apart(e, o, o.r + o.skin, 1) > 60) scramStop(o, 'drum'); } // off a Scrambler's shield it rolls away
       else if (Math.hypot(e.vx, e.vy) >= DRUM.kill && (o.vx - e.vx) * wrapDelta(o.x - e.x, WORLD_W) + (o.vy - e.vy) * wrapDelta(o.y - e.y, WORLD_H) < 0) { killEnemy(o, 'drum'); e.vx *= 0.96; e.vy *= 0.96; }
     }
     if (!alive) return;
@@ -774,7 +775,8 @@ FOES.cairn = { no: 13, col: '#ffa04a', rgb: '255,150,70', dot: 8, arrow: true, b
 // It is a miniboss: one at a time, seldom, with a hull that takes a while. Two arms come off with every quarter of it. Below half it
 // takes turns between the beam that follows and a burst of three quick hops with a beam that sweeps across, always the way it showed.
 // hp grows by "more" a wave from wave "from" on, up to "most" times. hold: how long the line stands still, solid, before it burns.
-const SCRAM = { guest: 0.216, hp: 5000, more: 0.035, hop: 440, dash: 0.24, coil: 0.38, aim: 1.5, hold: 0.45, burn: 2.0, cool: 1.2, reach: 720, slew: 0.95, track: 0.5, cost: 13, tick: 0.35, ram: 300, ramHit: 170, ramMost: 340, gun: 1.6, pellet: 0.4, chain: 3, quick: 0.2, off: 0.62, sweep: 0.62, segs: 6, seg: 17.5, taper: 0.83, root: [0.42, 1.05, 1.75, 2.5] };
+// ward: a heavy hit (SCRAM_HEAVY) counts in full, and then a shield stands round it for so many seconds, see "its shield" below. The texts name the figure: hint.scrambler, wave.labscram.line, wave.postnest.more.2.
+const SCRAM = { guest: 0.254, hp: 4250, more: 0.035, hop: 440, dash: 0.24, coil: 0.38, aim: 1.5, hold: 0.45, burn: 2.0, cool: 1.2, reach: 720, slew: 0.95, track: 0.5, cost: 13, tick: 0.35, ram: 300, ramHit: 170, ramMost: 340, gun: 1.6, pellet: 0.4, ward: 5, dome: 88, few: 200, chain: 3, quick: 0.2, off: 0.62, sweep: 0.62, segs: 6, seg: 17.5, taper: 0.83, root: [0.42, 1.05, 1.75, 2.5] };
 const SCRAM_ARM = [0, 1, 2, 3, 4, 5].reduce((l, k) => l + SCRAM.seg * 1.35 * Math.pow(SCRAM.taper, k), 14); // how far an arm reaches, straight
 const SCRAM_LOSE = [[3, 6], [7, 2], [1, 5]]; // which arms go at three quarters, half and a quarter of the hull. The front pair, which frames the beam, stays to the end
 const scramRoot = i => (i < 4 ? 1 : -1) * SCRAM.root[i % 4]; // where each of the eight arms hangs on the body
@@ -784,7 +786,27 @@ function spawnScrambler(guest) { // guest: it drops in on another wave. A fifth 
   for (let i = 0; i < 8; i++) e.arms.push({ h: scramRoot(i), c: 0, w: 0, s: 1, off: false });
   enemies.push(e); logEvent({ k: 'espawn', kind: 'scrambler', n: 1, guest: guest ? 1 : undefined });
 }
+// ---- its shield ----
+// It is there so that this fight is laser work between heavy hits: two shots of a big weapon never count one right after the other. While it stands nothing at all does damage, and it lasts no longer for being hit.
+// The laser and a ram never raise it. A Scatter does, since the whole of it close by is worth a Lance, but not one or two stray pellets (few: the damage of one shot from which it counts as heavy).
+// The hit that raised it counts to its end: the pellets of that Scatter, which land within a moment, the second beat of that Blast, and the charge behind the front of that Sledge. So after a Blast or a Sledge it is first seen to close, and its seconds run from the collapse, or from the end of the charge.
+const SCRAM_HEAVY = { lance: 1, blast: 1, sledge: 1, backdraft: 1, scatter: 1 };
+const scramOwn = (e, by) => { const W = e.wardOf; return by === 'blast' ? W.x === BLOW.x && W.y === BLOW.y && e.wardT < BLAST_T + 0.1 : !!W.shot && shotOf(by) === W.shot && (by === 'scatter' ? e.wardT < 0.25 : by === 'ram' && e.ward > SCRAM.ward); }; // is this still the hit that raised it?
+function scramWard(e, by) {
+  const wait = by === 'blast' && BLOW.tag === 'out' ? BLAST_T : by === 'sledge' ? ship.sledge > 0 ? ship.sledge : sledgeTime() : 0; e.ward = SCRAM.ward + wait; e.wardT = 0; e.wardOf = { x: BLOW.x, y: BLOW.y, shot: shotOf(by) }; e.skin = SCRAM.dome - e.r;
+  sfx('harkShut', e.x, e.y, { v: 1 }); logEvent({ k: 'scramward', by, left: Math.round(100 * e.hp / e.max), guest: e.guest ? 1 : undefined });
+}
+function scramStop(e, by) { // something met the shield: it flares, and the word over it says why nothing happened
+  e.block = 0.2; if (by === 'gun') return; if (harkSay(e, tr('say.warded'), '#cdb8ff', 0.8, 104)) sfx('harkClank', e.x, e.y, { v: 0.8 });
+  if (SCRAM_HEAVY[by] && !(e.wasted > simTime)) logEvent({ k: 'scramwaste', by, t0: +e.ward.toFixed(1) }); if (SCRAM_HEAVY[by]) e.wasted = simTime + 0.7;
+}
+function scramWardStep(e, dt) { if (!(e.ward > 0)) return; e.ward -= dt; e.wardT += dt; if (e.ward > 0) return; e.ward = e.skin = 0; e.wardOf = null; e.open = 0.35; sfx('domeFall', e.x, e.y, { v: 0.8 }); burst(e.x, e.y, 26, 460, '#cdb8ff', 0.5); }
+// How far a Lance gets along its line: it ends on a shield. Used for the forks and the tail shot too.
+function wardStop(ox, oy, ca, sa, len, half) {
+  let to = len; for (const e of enemies) if (e.kind === 'scrambler' && e.ward > 0) { const al = lineAlong(ox, oy, ca, sa, len, half, e.x, e.y, SCRAM.dome); if (al !== null && al > -e.r) to = Math.min(to, Math.max(0, al - SCRAM.dome * 0.9)); } return to;
+}
 function scramHurt(e, dmg, by) { // returns true if that was the end of it
+  if (e.ward > 0 && !scramOwn(e, by)) { scramStop(e, by); return false; }
   if (by === 'scatter') dmg *= SCRAM.pellet; // a whole Scatter at close range would be the end of it
   if (by === 'gun') dmg *= SCRAM.gun; // a firefight, not a knocking game: the laser bites deeper (gun), a ram takes two fifths of what it took (ramHit, ramMost: they were 420 and 840)
   dmg = shotShare(e, dmg, by); if (!(dmg > 0)) return false; // no pickup weapon takes more than a quarter of it in one shot: see SHOT
@@ -797,6 +819,7 @@ function scramHurt(e, dmg, by) { // returns true if that was the end of it
     if (!e.guest) bossDrop(e.x, e.y); foeOre(e.x, e.y, 0, 0, e.guest ? 2 : 4, 2, '#ff9a6a', 240); blasts.push({ x: e.x, y: e.y, age: 0, life: 0.35, R: 130, color: '80,240,220' }); thump(e.x, e.y, 0.2, '160,255,240', 0.08); sfx('scramArm', e.x, e.y); logEvent({ k: 'scramarm', left: e.left, by });
     if (e.left === 2) { e.turn = 1; e.chain = SCRAM.chain; e.sw = Math.random() < 0.5 ? 1 : -1; if (e.state === 'rest' || e.state === 'cool') { e.state = 'rest'; e.t = 0.1; } } // half gone: now it means it
   }
+  if (SCRAM_HEAVY[by] && !(e.ward > 0) && (by !== 'scatter' || !shotOf(by) || shotOf(by).took.get(e) >= SCRAM.few)) scramWard(e, by);
   return false;
 }
 function scramHop(e, tx, ty) { // coil, then jet to a place, given from where it is now
@@ -822,6 +845,7 @@ function scramArms(e, dt) { // every arm has a heading, a curl and a stretch of 
     else if (e.state === 'cool') { h = root; c = side * 0.34; w = 0.07; s = 0.94; } // spent, they hang
     else { h = root + 0.10 * Math.sin(q * 0.7); c = side * (0.20 + 0.26 * Math.sin(q * 0.55 + n)); w = 0.16; } // at rest they wander
     if (g && !front && e.state !== 'coil' && e.state !== 'dash') { const off = wrapAngle(ga - root); if (Math.abs(off) < 1.15) { h = ga - clamp(off, -0.5, 0.5); c = clamp(off, -0.6, 0.6) * 0.33; w = 0.02; s = clamp((gd + 8) / SCRAM_ARM, 0.62, 1.3); rate = 12; } } // the nearest arms hold on to the rock
+    if (e.ward > 0 && !front) s *= 0.8; // under its shield it keeps them in
     const k = 1 - Math.exp(-dt * rate); m.h = wrapAngle(m.h + wrapAngle(h - m.h) * k); m.c += (c - m.c) * k; m.w += (w - m.w) * k; m.s += (s - m.s) * k;
   }
 }
@@ -829,7 +853,7 @@ FOES.scrambler = { no: 14, col: '#3ff0dc', rgb: '80,240,220', dot: 7, arrow: tru
   pips: e => [0, 1, 2, 3].map(i => ({ dead: i >= e.left, open: false })), pipName: 'pips.hull', // in its own wave: the quarters of its hull
   mark: e => ({ rest: 0, cool: 0, coil: 1, dash: 1, brake: 1, aim: 2, burn: 3 }[e.state] || 0),
   step(e, dt, alive, dx, dy, d) {
-    e.t -= dt; if (e.block > 0) e.block -= dt; if (e.shy > 0) e.shy -= dt; if (e.bite > 0) e.bite -= dt; if (e.ramT > 0) e.ramT -= dt; if (e.warm > 0) e.warm -= dt;
+    e.t -= dt; scramWardStep(e, dt); if (e.open > 0) e.open -= dt; if (e.block > 0) e.block -= dt; if (e.shy > 0) e.shy -= dt; if (e.bite > 0) e.bite -= dt; if (e.ramT > 0) e.ramT -= dt; if (e.warm > 0) e.warm -= dt;
     if (e.left < 4 && Math.random() < dt * 9 * (4 - e.left)) { const m = SCRAM_LOSE[Math.floor(Math.random() * (4 - e.left))][Math.random() < 0.5 ? 0 : 1], a = e.a + e.arms[m].h; particles.push({ x: mod(e.x + Math.cos(a) * 44, WORLD_W), y: mod(e.y + Math.sin(a) * 44, WORLD_H), vx: e.vx + Math.cos(a) * rnd(40, 200) + rnd(-60, 60), vy: e.vy + Math.sin(a) * rnd(40, 200) + rnd(-60, 60), age: 0, life: rnd(0.25, 0.6), color: Math.random() < 0.4 ? '#7ff5e6' : '#ffb070', size: 3 }); } // the stumps spit sparks
     if (e.grip && (rocks.indexOf(e.grip) < 0 || e.grip.held || foeDist(e.grip, e) > e.grip.hitR + 130)) e.grip = null;
     const to = Math.atan2(dy, dx), face = (a, k) => { e.a = wrapAngle(e.a + clamp(wrapAngle(a - e.a), -k * dt, k * dt)); }, stop = k => { const g = e.grip, f = Math.exp(-dt * k), gx = g ? g.vx : 0, gy = g ? g.vy : 0; e.vx = gx + (e.vx - gx) * f; e.vy = gy + (e.vy - gy) * f; };
@@ -867,8 +891,8 @@ FOES.scrambler = { no: 14, col: '#3ff0dc', rgb: '80,240,220', dot: 7, arrow: tru
     const own = e.state === 'dash' ? 0 : 1, toward = -((ship.vx - e.vx * own) * sx + (ship.vy - e.vy * own) * sy) / sd;
     const hard = toward + ramEase();
     if (hard >= SCRAM.ram && !(e.ramT > 0)) { // a good ram takes a fifth to a third of the hull, throws both back, and there is no beam this time
-      const dmg = might() * Math.min(SCRAM.ramMost, SCRAM.ramHit + 0.84 * (hard - SCRAM.ram)), cut = e.state === 'aim' || e.state === 'burn'; hurtShip(ramCost()); e.ramT = 0.5; logEvent({ k: 'scramram', dmg: Math.round(dmg), cut: cut ? 1 : 0 });
-      if (scramHurt(e, dmg, 'ram')) { ship.vx *= 0.95; ship.vy *= 0.95; return; }
+      const dmg = might() * Math.min(SCRAM.ramMost, SCRAM.ramHit + 0.84 * (hard - SCRAM.ram)), off = e.ward > 0 && !scramOwn(e, 'ram'), cut = e.state === 'aim' || e.state === 'burn'; hurtShip(ramCost()); e.ramT = 0.5; logEvent({ k: 'scramram', dmg: off ? 0 : Math.round(dmg), cut: cut ? 1 : 0, ward: off ? 1 : undefined }); // under the shield it does no damage, but it still throws both back and stops the beam
+      if (scramHurt(e, dmg, 'ram')) { ship.vx *= 0.95; ship.vy *= 0.95; return; } e.ward = Math.min(e.ward || 0, SCRAM.ward); // the end of a charge: now it is shut
       foeBounce(e, sx, sy, sd, e.r + SHIP_R + 4, P.bounce); e.vx = -sx / sd * 520; e.vy = -sy / sd * 520; e.state = 'cool'; e.t = 0.9; e.hops = 0; e.grip = null; game.shake = Math.max(game.shake || 0, 0.25); burst(mod(ship.x - sx / sd * 20, WORLD_W), mod(ship.y - sy / sd * 20, WORLD_H), 22, 520, '#d8fffa', 0.5); sfx('scramRam', e.x, e.y); return; }
     if (e.state === 'dash') return; const v = foeBounce(e, sx, sy, sd, e.r + SHIP_R + 4, P.bounce); if (v > 60) { hurtShip(Math.max(0.5, P.shieldCost * v / 100)); sfx('clang', null, null, { f: 190, v: 0.4 }); }
     if ((e.state === 'rest' || e.state === 'cool') && !(e.ramT > 0)) scramHop(e, -sx / sd * 340, -sy / sd * 340); // touched: it is gone
@@ -879,14 +903,15 @@ FOES.scrambler = { no: 14, col: '#3ff0dc', rgb: '80,240,220', dot: 7, arrow: tru
     for (let q = 0; q < 3; q++) blasts.push({ x: mod(e.x + rnd(-60, 60), WORLD_W), y: mod(e.y + rnd(-60, 60), WORLD_H), age: -0.09 * (q + 1), life: 0.4, R: 120, color: '255,160,90' });
     if (Math.random() < (e.guest ? 0.3 : 0.8)) pickups.push({ type: rollDrop(dropTable('courier')), x: e.x, y: e.y, vx: 0, vy: 0, age: 0, life: 18 });
   },
-  blocked: (e, ca, sa) => e.state === 'dash' || (e.state === 'burn' && ca * e.bx + sa * e.by < -0.82), // its beam eats what comes at it from in front
+  pellet: (e, s) => { if (!(e.ward > 0) || (s.shot && s.shot === e.wardOf.shot && e.wardT < 0.25)) return false; scramStop(e, s.shot ? 'scatter' : 'flame'); return true; },
+  blocked: (e, ca, sa) => e.ward > 0 || e.state === 'dash' || (e.state === 'burn' && ca * e.bx + sa * e.by < -0.82), // its beam eats what comes at it from in front
   see(e, d) {
-    const out = [{ ram: SCRAM.ram, win: 30, lose: 12, goal: e.state === 'dash' ? 3 : 0.9, shoot: true }];
+    const up = e.ward > 0, out = [{ ram: up && e.state !== 'aim' && e.state !== 'burn' ? 1e9 : SCRAM.ram, win: up ? 12 : 30, lose: 12, goal: e.state === 'dash' ? 3 : 0.9, shoot: !up }]; // behind its shield there is nothing to shoot at, and a ram is only good against the beam
     if (e.state === 'aim' || e.state === 'burn') for (let q = 90; q < e.len; q += 80) out.push({ k: 'wire', x: d[0] + e.bx * q, y: d[1] + e.by * q, vx: 0, vy: 0, r: 0 });
     return out;
   },
   model(e, x, y) {
-    const fl = e.hitFlash > 0 ? 0.6 : e.block > 0 ? 0.3 : e.warm > 0 ? 0.16 : 0, sc = 1.2 * (1 + 0.03 * Math.sin(simTime * 2.4 + e.ph)) * (1 + 0.05 * e.squash), lit = e.state === 'cool' ? 0.25 : e.held && e.state === 'aim' ? 1.4 : e.state === 'aim' ? 0.6 + 0.5 * Math.sin(simTime * 26) : e.state === 'burn' ? 1.2 : 0.55 + 0.25 * Math.sin(simTime * 3 + e.ph);
+    const fl = e.hitFlash > 0 ? 0.6 : e.block > 0 && !(e.ward > 0) ? 0.3 : e.warm > 0 ? 0.16 : 0, sc = 1.2 * (1 + 0.03 * Math.sin(simTime * 2.4 + e.ph)) * (1 + 0.05 * e.squash), lit = e.state === 'cool' ? 0.25 : e.held && e.state === 'aim' ? 1.4 : e.state === 'aim' ? 0.6 + 0.5 * Math.sin(simTime * 26) : e.state === 'burn' ? 1.2 : 0.55 + 0.25 * Math.sin(simTime * 3 + e.ph);
     rockGL.nextModel();
     for (let i = 0; i < 8; i++) { const m = e.arms[i], root = e.a + scramRoot(i); let px = x + Math.cos(root) * 13, py = y + Math.sin(root) * 13, h = e.a + m.h, z = -5 - (i & 1) * 2.5, q = 1.35;
       for (let k = 0; k <= (m.off ? 1 : SCRAM.segs); k++) { h += k ? m.c * (0.45 + 0.22 * k) + m.w * (0.5 + 0.2 * k) * Math.sin(simTime * 3.1 + e.ph + i * 1.3 - k * 0.95) : m.w * 0.5 * Math.sin(simTime * 2.2 + i); const l = SCRAM.seg * m.s * q; // the curl tightens toward the hand
@@ -901,6 +926,7 @@ FOES.scrambler = { no: 14, col: '#3ff0dc', rgb: '80,240,220', dot: 7, arrow: tru
     { const w = 104, bx = x - w / 2, by = y - 124, q = clamp(e.hp / e.max, 0, 1); c.globalCompositeOperation = 'source-over'; // its hull, with a notch where arms come off
       c.fillStyle = 'rgba(6,10,14,0.72)'; c.fillRect(bx - 3, by - 3, w + 6, 13); c.fillStyle = 'rgba(120,150,185,0.28)'; c.fillRect(bx, by, w, 7); c.fillStyle = q > 0.5 ? '#3ff0dc' : q > 0.25 ? '#ffc23c' : '#ff6a4a'; c.fillRect(bx, by, w * q, 7);
       if (e.warm > 0 || e.hitFlash > 0) { c.fillStyle = 'rgba(255,255,255,0.45)'; c.fillRect(bx, by, w * q, 7); } c.fillStyle = 'rgba(6,10,14,0.9)'; for (let k = 1; k < 4; k++) c.fillRect(bx + w * k / 4 - 1, by, 2, 7); }
+    if (e.ward > 0 || e.open > 0) { c.save(); WFX.scramWard(c, { x, y, r: SCRAM.dome, left: e.ward, all: SCRAM.ward, age: e.wardT, hit: clamp(e.block / 0.2, 0, 1), open: e.ward > 0 ? 0 : 1 - e.open / 0.35 }, ENV); c.restore(); }
     c.globalCompositeOperation = 'lighter'; glow(c, '60,235,215', x + Math.cos(e.a) * 4, y + Math.sin(e.a) * 4, 90, e.state === 'cool' ? 0.12 : 0.3);
     if (e.state === 'dash' || e.state === 'brake') glow(c, '120,255,240', x - e.ux * 46, y - e.uy * 46, 130, e.state === 'dash' ? 0.8 : 3 * Math.max(0, e.t));
   } };

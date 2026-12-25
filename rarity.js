@@ -237,6 +237,12 @@ function upNumbers(id, q) {
   const w = (v, dp) => dec(+v.toFixed(dp || 0));
   const n = (f, unit, dp) => { const a = f(), b = withCard(id, g, f), pc = Math.round((b - a) / a * 100); return hold(w(a, dp) + ' \u2192 ' + w(b, dp) + (unit || '')) + ' ' + hold('(' + (pc >= 0 ? '+' : '\u2212') + Math.abs(pc) + ' %)'); };
   const o = (f, unit, dp, always) => hold((had || always ? w(f(), dp) + ' \u2192 ' : '') + w(withCard(id, g, f), dp) + (unit || ''));
+  return sayFigures(id, g, n, o);
+}
+function sayFigures(id, g, n, o) {
   const arm = UP_BY_ID[id].arm, least = arm ? withCard(id, g, () => armFloor(arm)) : 0; // a weapon card says what it gives beside its effect
   return [].concat(FIGURES[id] ? FIGURES[id](n, o) : [], arm ? tr('figures.floor.' + arm, { n: least }) : []).filter(Boolean).join('. ');
+}
+function numbersNow(id) { // the same line for a card that is fitted: each figure once, as it is now for this ship
+  const g = ranksOf(id), one = (f, unit, dp) => (dec(+f().toFixed(dp || 0)) + (unit || '')).replace(/ /g, '\u00a0'); withCard.s = strengthOf(g); withCard.g = g; withCard.id = id; return sayFigures(id, g, one, one);
 }

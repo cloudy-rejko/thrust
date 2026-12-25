@@ -6,7 +6,7 @@
 // Parts a skin may have, each called with ctx as the game left it and put back afterwards:
 //   hud(UW, UH, speed)  map(x, y, w, h)  glass(x, y, w, h)  arrow(o)  aim(col)  sight(x, y, o)  touch(buttons)  stick(o)  banner(alpha)  hint(id, alpha)
 //   (besides these: warm(), which makes the pictures that play will need and that are kept, and under(x), how far down from the top the skin's hud reaches at x, for K.edge)
-//   tip(c, d)  cue(c, x, y, o)  float(p, x, y, f)  mult(x, y)  title()  pick()  dead()  won()  idle()  load(share)
+//   tip(c, d)  cue(c, x, y, o)  float(p, x, y, f)  mult(x, y)  title()  pick()  dead()  won()  peek(at, cards)  idle()  load(share)
 // and besides: css (for the pause menu and the two page buttons), dress() after the menu is filled, on() when it is put on.
 'use strict';
 
@@ -167,7 +167,7 @@ const K = {
     return { lives: game.lives, shield: clamp(ship.shield / shieldMax(), 0, 1), hull: clamp(ship.hull / 100, 0, 1), low: ship.hull < 30, ammo: ship.ammo, charge: cap ? clamp(ship.charge / 100, 0, 1) : null,
       notes: [up('dividend') && [tr('hud.rams', { n: game.ramCount, all: cv('dividend') }), ''], (up('forge') || up('smith')) && (forgeOpen() ? up('smith') && [tr('hud.smith', { n: GEAR.smith, all: cv('smith') }), ''] : [tr('hud.forged'), '#ffb066']), up('parting') && isFinite(lastAll()) && [tr('hud.parting', { n: lastLeft(), all: lastAll() }), '']].filter(Boolean), // small words after the Blasts: [text, colour or ''], a new one is one more entry
       slots: [slot(0), slot(1)], rack: ship.rack.map(S => ({ type: S.type, n: S.n, col: PICK[S.type].col, rgb: PICK[S.type].rgb, hot: K.flash(S.type) })),
-      fps: SHOW_FPS ? tr('hud.fps', { n: fps }) : '', fpsCol: fps < 57 ? '#e0584a' : fps >= fpsTop * 0.95 ? '#7fd18b' : '#e6c34a', rec: DEV && !paused && LOG.ok !== null ? tr(LOG.ok ? 'hud.rec' : 'hud.norec') : '', recOk: LOG.ok, wave: waveLabel(), name: waveNow().name || '', score: num(game.score), best: tr('hud.best', { n: num(game.best) }) };
+      fps: tr('hud.fps', { n: fps }), fpsCol: fpsCol(), rec: DEV && !paused && LOG.ok !== null ? tr(LOG.ok ? 'hud.rec' : 'hud.norec') : '', recOk: LOG.ok, wave: waveLabel(), name: waveNow().name || '', score: num(game.score), best: tr('hud.best', { n: num(game.best) }) };
   },
   flash: kind => game.barFlash === kind && game.barFlashT > 0 && Math.sin(game.barFlashT * 22) > 0, // a pickup has just landed there
   goal() { const G = K.goal0(); if (G.done) G.text = '\u2713  ' + G.text; return G; }, // a tick besides the colour, for those who do not see green
@@ -207,7 +207,7 @@ const K = {
   hinted: () => { const b = K.state.hint; return (H < 500 || SMALL.on) && b && SKIN.t - b.t < 0.12; }, // on a phone a hint takes the place of the fitted cards
   low: () => { const s = K.state.low; return s && SKIN.t - s.t < 0.12 ? s.y : 0; }, // how far down the fitted cards reach
   ownedRow(cx, y, z, a, room = 1e9) { // the fitted cards as small signs, one picture for all. Two rows when there are many, three where there is little room
-    const own = K.owned(); if (!own.length) return 0; let gap = z + 8, rows = own.length > 20 ? 2 : 1; const per0 = q => Math.ceil(own.length / q); while (per0(rows) * 19 > room && rows < 3) rows++; const per = per0(rows); if (per * gap > room) { gap = Math.max(17, room / per); z = gap - 6; }
+    const own = K.owned(); if (!own.length) return 0; let gap = z + 8, rows = own.length > 20 ? 2 : 1; const per0 = q => Math.ceil(own.length / q); while (per0(rows) * 19 > room && rows < 3) rows++; const per = per0(rows); if (per * gap > room) { gap = Math.max(17, room / per); z = gap - 6; } PEEK.lay = { ids: own.map(o => o.id), cx, y, z, gap, per, rows }; // for peek.js
     const key = 'own' + z.toFixed(1) + rows + own.map(o => o.id + o.q + o.ranks.length).join();
     const s = K.spr(key, per * gap, rows * (z + 11), 4, g => { K.on(g, () => own.forEach((o, i) => { const row = Math.floor(i / per), n = row === rows - 1 ? own.length - per * row : per, x = per * gap / 2 - (n - 1) * gap / 2 + (i - row * per) * gap, yy = z / 2 + row * (z + 11);
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3 * K.res; upIcon(o.id, x, yy, z, o.col); ctx.restore(); o.ranks.forEach((c, k) => { ctx.fillStyle = c; ctx.fillRect(x - o.ranks.length * 2.5 + k * 5 + 0.5, yy + z / 2 + 3, 3, 3); }); })); });
